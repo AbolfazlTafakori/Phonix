@@ -1352,6 +1352,10 @@ export type OrderUnit = {
   rejectionReason: string | null;
   rejectedAtUtc: string | null;
   refundedAmount: number;
+  // Staff took this unit's seats back into the pool — an expired subscription, or an account reclaimed for
+  // another reason. The order stays in the buyer's history; this account is simply over.
+  endedAtUtc: string | null;
+  endedReason: string | null;
   // The seat pool couldn't fully cover this unit yet; its held seats stay reserved until new stock completes it.
   waitingForInventory: boolean;
   handledBy: string | null;

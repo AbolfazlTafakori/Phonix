@@ -302,13 +302,25 @@ export default function OrdersPage() {
                           selUnits.map((u) => {
                             // Shared-account deliveries render as a seat picker; anything else keeps the raw view.
                             const seats = parseSeats(u.deliveryContent);
+                            // Its seats were taken back into the pool (an expired subscription, say): the
+                            // credentials are somebody else's now, so the buyer gets the reason in their
+                            // place rather than a login that no longer works.
+                            const ended = !!u.endedAtUtc;
                             return (
-                              <div key={u.id} className="rounded-xl p-4" style={{ background: "rgba(16,185,129,0.08)", border: "1px solid rgba(16,185,129,0.28)" }}>
+                              <div
+                                key={u.id}
+                                className="rounded-xl p-4"
+                                style={ended
+                                  ? { background: "rgba(148,163,184,0.10)", border: "1px solid rgba(148,163,184,0.32)" }
+                                  : { background: "rgba(16,185,129,0.08)", border: "1px solid rgba(16,185,129,0.28)" }}
+                              >
                                 <div className="mb-2 flex items-center justify-between gap-2">
                                   <span className="flex items-center gap-2">
-                                    <span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-500/20 text-sm text-emerald-500">✓</span>
-                                    <span className="text-sm font-bold text-emerald-600">
-                                      اطلاعات سرویس شما{selMulti ? ` — اکانت ${toFa(u.unitIndex)}` : ""}
+                                    <span className={`grid h-6 w-6 place-items-center rounded-full text-sm ${ended ? "bg-white/15 text-white/70" : "bg-emerald-500/20 text-emerald-500"}`}>
+                                      {ended ? "⏳" : "✓"}
+                                    </span>
+                                    <span className={`text-sm font-bold ${ended ? "text-white/70" : "text-emerald-600"}`}>
+                                      {ended ? "این اشتراک به پایان رسیده است" : "اطلاعات سرویس شما"}{selMulti ? ` — اکانت ${toFa(u.unitIndex)}` : ""}
                                     </span>
                                   </span>
                                   {u.deliveredAt && (
@@ -318,6 +330,17 @@ export default function OrdersPage() {
                                   )}
                                 </div>
                                 {(() => {
+                                  if (ended)
+                                    return (
+                                      <div className="rounded-xl p-3" style={{ background: "rgba(148,163,184,0.10)", border: "1px solid rgba(148,163,184,0.3)" }}>
+                                        <p className="text-sm font-bold leading-7" style={{ color: "var(--ac-text)" }}>
+                                          دلیل: {u.endedReason || "پایان مدت اشتراک"}
+                                        </p>
+                                        <p className="mt-2 text-xs" style={{ color: "var(--ac-muted)" }}>
+                                          اطلاعات این اکانت دیگر معتبر نیست. برای تمدید یا پیگیری از پشتیبانی تیکت ثبت کنید.
+                                        </p>
+                                      </div>
+                                    );
                                   const unitClosed = closedOf(u.id);
                                   if (seats.length > 0)
                                     return (

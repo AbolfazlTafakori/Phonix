@@ -261,6 +261,7 @@ SELECT last_insert_rowid();",
 
             // (order, unit) → the seats of theirs being freed here.
             var taken = new Dictionary<(int OrderId, int UnitId), List<string>>();
+            var changed = false;
             foreach (var slotId in slotIds.Distinct())
             {
                 var slot = acc.Slots.FirstOrDefault(s => s.Id == slotId);
@@ -275,9 +276,9 @@ SELECT last_insert_rowid();",
                 slot.OrderId = null;
                 slot.UnitId = null;
                 slot.DeliveredAtUtc = null;
+                changed = true;
             }
-            if (taken.Count == 0 && !acc.Slots.Any(s => slotIds.Contains(s.Id) && s.Status == StockItemStatus.Available))
-                return Array.Empty<FreedSeats>();
+            if (!changed) return Array.Empty<FreedSeats>();   // nothing held was named: no write, no sync entry
             UpsertStockAccount(conn, tx, acc);
 
             // A unit's seats can be spread over several accounts (multi-inventory fulfilment), so it is only

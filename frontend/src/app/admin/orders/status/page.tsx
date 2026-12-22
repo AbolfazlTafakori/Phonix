@@ -29,6 +29,10 @@ export default function OrderStatusPage() {
   // else regardless. Cancelling is what undoes a sale; this is the cleanup for a record that should not be
   // on the books at all.
   const [removing, setRemoving] = useState<number | null>(null);
+  // The page polls every 20s, and a response already in flight when a delete lands would put the row back
+  // for the rest of that interval — long enough for the owner to think nothing happened and press again.
+  // What is deleted stays filtered out whatever a later response carries.
+  const [removed, setRemoved] = useState<number[]>([]);
 
   async function removeOrder(o: Order) {
     if (!confirm(`سفارش ${o.code} برای همیشه حذف شود؟ این کار برگشت‌پذیر نیست. جایگاه‌ها و موجودی‌ای که این سفارش گرفته آزاد می‌شود.`)) return;
@@ -36,6 +40,7 @@ export default function OrderStatusPage() {
     setError("");
     try {
       await api.orders.remove(o.id);
+      setRemoved((prev) => [...prev, o.id]);
       setOrders((prev) => prev.filter((x) => x.id !== o.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : "حذف سفارش ناموفق بود.");
@@ -69,11 +74,12 @@ export default function OrderStatusPage() {
   const shown = useMemo(() => {
     const q = term.trim().toLowerCase();
     return orders.filter((o) => {
+      if (removed.includes(o.id)) return false;
       if (filter !== "all" && o.status !== filter) return false;
       if (!q) return true;
       return o.code.toLowerCase().includes(q) || (o.userName ?? "").toLowerCase().includes(q);
     });
-  }, [orders, filter, term]);
+  }, [orders, filter, term, removed]);
 
   const { page, setPage, totalPages, slice, total, pageSize } = usePaged(shown, 10);
 
