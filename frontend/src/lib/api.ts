@@ -88,6 +88,7 @@ import type {
   TicketPriority,
   BroadcastAudience,
   BroadcastChannels,
+  BroadcastPerson,
   BroadcastPreview,
   BroadcastResult,
   OverviewStats,
@@ -1020,6 +1021,8 @@ export const api = {
   // One message to a chosen group of customers, through the bell, their mailbox, a ticket, or all three.
   broadcast: {
     tags: () => request<string[]>("/broadcast/tags"),
+    // The customers this section may write to — served here so the page needs no user-management access.
+    people: (search?: string) => request<BroadcastPerson[]>(`/broadcast/people${qs({ search })}`),
     preview: (audience: BroadcastAudience) =>
       request<BroadcastPreview>("/broadcast/preview", { method: "POST", body: json(audience) }),
     // Returns as soon as the bell and the tickets are written; mail is paced in the background, so

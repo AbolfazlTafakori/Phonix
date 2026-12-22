@@ -117,6 +117,29 @@ public sealed partial class SqliteDataStore
             return n;
         });
 
+    // The same notification to many named customers, in ONE transaction. Written one by one this is a
+    // transaction (and an fsync) per recipient, which for a shop with thousands of customers turns a single
+    // click in the panel into a request that holds for minutes. Note this is NOT the same thing as the
+    // public broadcast above: these are private notifications, one per person, which is what a message to a
+    // GROUP is — only a message to literally everyone can be the single shared row.
+    public IReadOnlyList<Notification> AddNotifications(IReadOnlyList<int> userIds, string title, string body, string? link = null) =>
+        WriteTx<IReadOnlyList<Notification>>((conn, tx) =>
+        {
+            var created = new List<Notification>();
+            foreach (var userId in userIds.Distinct())
+            {
+                var n = new Notification { UserId = userId, Title = title, Body = body, Link = link, CreatedAtUtc = DateTime.UtcNow.ToString("o") };
+                var nid = (int)conn.ExecuteScalar<long>("INSERT INTO Notifications (UserId, DataJson) VALUES (@UserId,@DataJson); SELECT last_insert_rowid();",
+                    new { UserId = userId, DataJson = Serialize(n) }, tx);
+                n.Id = nid;
+                var json = Serialize(n);
+                conn.Execute("UPDATE Notifications SET DataJson=@d WHERE Id=@id", new { d = json, id = nid }, tx);
+                AppendOutbox(conn, tx, "Notifications", nid, SyncOp.Upsert, json);
+                created.Add(n);
+            }
+            return created;
+        });
+
     // A broadcast (UserId null) reaches a user only if it was sent while they already had an account; a private
     // notification always reaches its owner. AudienceMaxUserId == 0 = legacy/unbounded (shown to everyone).
     private static bool IsVisibleTo(Notification n, int userId) =>

@@ -365,6 +365,8 @@ public interface IDataStore
 
     // ── Notifications ───────────────────────────────────────────────────────────────────────────────
     Notification AddNotification(int? userId, string title, string body, string? link = null);
+    // The same private notification to many customers, in one transaction — the panel's targeted broadcast.
+    IReadOnlyList<Notification> AddNotifications(IReadOnlyList<int> userIds, string title, string body, string? link = null);
     IReadOnlyList<Notification> GetUserNotifications(int userId);
     IReadOnlyList<Notification> GetAllNotifications();
     int CountUnread(int userId);

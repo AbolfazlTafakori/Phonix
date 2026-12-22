@@ -34,8 +34,11 @@ public static class BroadcastRules
         return seen;
     }
 
+    // Tags is null-checked rather than trusted: a record restored from a backup or arriving from a cluster
+    // peer written by an older build has no list at all, and a crash here would be a crash in the audience
+    // count that every send is decided on.
     public static bool HasTag(AppUser user, IReadOnlyList<string> tags) =>
-        user.Tags.Any(own => tags.Any(want => string.Equals(own, want, StringComparison.OrdinalIgnoreCase)));
+        user.Tags is { Count: > 0 } own && own.Any(o => tags.Any(want => string.Equals(o, want, StringComparison.OrdinalIgnoreCase)));
 
     // Blocked accounts are left out of every group: they can't use the shop, so a promotion to them is noise
     // at best. "Picked" is the exception — staff naming an account one by one means that account, whatever

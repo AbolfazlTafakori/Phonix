@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import type { BroadcastPreview, BroadcastSegment, TicketPriority, User } from "@/lib/types";
+import type { BroadcastPerson, BroadcastPreview, BroadcastSegment, TicketPriority } from "@/lib/types";
 import { Card, PageHeader, Spinner, Field, inputCls } from "@/components/admin/ui";
 import { formatNumber } from "@/lib/format";
 
@@ -36,7 +36,7 @@ export default function AdminBroadcastPage() {
   const [tags, setTags] = useState<string[]>([]);
   const [knownTags, setKnownTags] = useState<string[]>([]);
   const [picked, setPicked] = useState<number[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<BroadcastPerson[]>([]);
   const [term, setTerm] = useState("");
 
   const [notification, setNotification] = useState(true);
@@ -56,7 +56,7 @@ export default function AdminBroadcastPage() {
 
   useEffect(() => {
     api.broadcast.tags().then(setKnownTags).catch(() => setKnownTags([]));
-    api.users.list().then(setUsers).catch(() => setUsers([]));
+    api.broadcast.people().then(setUsers).catch(() => setUsers([]));
   }, []);
 
   const audience = useMemo(
@@ -82,8 +82,7 @@ export default function AdminBroadcastPage() {
   const shown = useMemo(() => {
     const q = term.trim().toLowerCase();
     const list = q
-      ? users.filter((u) =>
-          [u.name, u.username, u.email, u.code].some((v) => (v ?? "").toLowerCase().includes(q)))
+      ? users.filter((u) => [u.name, u.email].some((v) => (v ?? "").toLowerCase().includes(q)))
       : users;
     return list.slice(0, 60);
   }, [users, term]);
@@ -126,7 +125,7 @@ export default function AdminBroadcastPage() {
       });
       const parts = [
         res.notified > 0 && `${formatNumber(res.notified)} اعلان`,
-        res.ticketed > 0 && `${formatNumber(res.ticketed)} تیکت`,
+        res.ticketed > 0 && `${formatNumber(res.ticketed)} تیکت${res.queued ? " (در حال ساخت)" : ""}`,
         res.emailQueued > 0 && `${formatNumber(res.emailQueued)} ایمیل (در حال ارسال)`,
       ].filter(Boolean);
       setNote({ ok: true, text: `ارسال شد: ${parts.join(" · ")}` });
@@ -213,9 +212,9 @@ export default function AdminBroadcastPage() {
                         onChange={() => togglePicked(u.id)}
                         className="h-4 w-4 accent-[#e60053]"
                       />
-                      <span className="font-medium text-white">{u.name || u.username}</span>
+                      <span className="font-medium text-white">{u.name}</span>
                       <span className="text-xs text-white/40">{u.email || "بدون ایمیل"}</span>
-                      {u.blocked && <span className="text-[10px] text-amber-400">مسدود</span>}
+                      {email && !u.canEmail && <span className="text-[10px] text-amber-400">بدون ایمیل تأییدشده</span>}
                     </label>
                   ))}
                   {shown.length === 0 && <p className="py-3 text-center text-xs text-white/40">کاربری پیدا نشد.</p>}

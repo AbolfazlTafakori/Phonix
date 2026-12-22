@@ -87,3 +87,21 @@ public class BroadcastAudienceTests
         Assert.True(BroadcastRules.CanEmail(new AppUser { Email = "a@b.com", EmailVerified = true }));
     }
 }
+
+// What the audience rule does with records written before labels existed, or by a peer that sends a null
+// list: a crash here would be a crash in the count every send is decided on.
+public class BroadcastLegacyUserTests
+{
+    [Fact]
+    public void A_customer_from_before_labels_existed_is_simply_untagged()
+    {
+        var legacy = new AppUser { Id = 1, Username = "legacy", Role = UserRole.Customer, Orders = 1 };
+        legacy.Tags = null!; // what a record restored from an older build deserializes to
+
+        Assert.False(BroadcastRules.HasTag(legacy, new[] { "VIP" }));
+        Assert.Empty(BroadcastRules.Audience(new[] { legacy }, BroadcastSegment.Tagged, new[] { "VIP" }));
+        // and they are still reachable by every group that doesn't ask about labels
+        Assert.Single(BroadcastRules.Audience(new[] { legacy }, BroadcastSegment.All));
+        Assert.Single(BroadcastRules.Audience(new[] { legacy }, BroadcastSegment.Buyers));
+    }
+}

@@ -1745,4 +1745,6 @@ export type BroadcastAudience = { segment: BroadcastSegment; tags?: string[]; us
 export type BroadcastChannels = { notification: boolean; email: boolean; ticket: boolean };
 export type BroadcastPerson = { id: number; name: string; email: string; canEmail: boolean };
 export type BroadcastPreview = { total: number; emailable: number; sample: BroadcastPerson[] };
-export type BroadcastResult = { total: number; notified: number; ticketed: number; emailQueued: number };
+// queued: the list was long enough that the tickets are being opened in the background, so `ticketed` is
+// what will be opened rather than what already is.
+export type BroadcastResult = { total: number; notified: number; ticketed: number; emailQueued: number; queued: boolean };
