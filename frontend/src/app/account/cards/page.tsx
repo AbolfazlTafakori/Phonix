@@ -19,6 +19,15 @@ function formatCard(raw: string): string {
   return digits.replace(/(.{4})/g, "$1-").replace(/-$/, "").replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
 }
 
+// The card's holder name is checked against the photo of the card and the owner's documents, both Persian,
+// so the field takes Persian letters only — spaces and the نیم‌فاصله included. Typing is filtered rather than
+// only validated on submit, so a Latin keyboard layout is obvious straight away instead of at the end.
+const persianOnly = (raw: string) => raw.replace(/[^\u0621-\u063A\u0641-\u064A\u066E-\u06CC\u200c ]/g, "");
+const isPersianName = (raw: string) => {
+  const value = raw.trim();
+  return value.length >= 3 && persianOnly(value) === value && value.replace(/[\u200c ]/g, "").length >= 2;
+};
+
 const inputCls =
   "h-12 w-full rounded-xl border border-[color:var(--ac-input-border)] bg-[color:var(--ac-input-bg)] px-4 text-sm text-[color:var(--ac-title)] outline-none transition focus:border-[color:var(--ac-input-focus)] placeholder:text-[color:var(--ac-muted)]";
 
@@ -36,6 +45,9 @@ export default function CardsPage() {
   const [cardImage, setCardImage] = useState("");
   const [adding, setAdding] = useState(false);
   const [modalErr, setModalErr] = useState("");
+  // The card being corrected, or null when a new one is being registered. Only a rejected card can be here —
+  // the button that sets it is shown for no other status, and the server enforces the same rule.
+  const [editing, setEditing] = useState<BankCard | null>(null);
 
   async function load() {
     if (!user) return;
@@ -52,10 +64,23 @@ export default function CardsPage() {
   const digits = number.replace(/\D/g, "");
 
   function openModal() {
+    setEditing(null);
     setStep(0);
     setNumber("");
-    setHolder(user?.name || "");
+    setHolder(persianOnly(user?.name || ""));
     setCardImage("");
+    setModalErr("");
+    setOpen(true);
+  }
+
+  // Correcting a rejected card: the form opens on the card's own values, so the user changes only what
+  // support asked for. The guide step is skipped — they have been through it once already.
+  function openEdit(c: BankCard) {
+    setEditing(c);
+    setStep(1);
+    setNumber(c.cardNumber);
+    setHolder(persianOnly(c.holderName));
+    setCardImage(c.cardImage);
     setModalErr("");
     setOpen(true);
   }
@@ -63,16 +88,19 @@ export default function CardsPage() {
   async function submit() {
     if (digits.length !== 16) { setModalErr("شماره کارت باید ۱۶ رقم باشد."); return; }
     if (!holder.trim())        { setModalErr("نام روی کارت را وارد کنید."); return; }
+    if (!isPersianName(holder)) { setModalErr("نام روی کارت باید فقط با حروف فارسی نوشته شود."); return; }
     if (!cardImage)            { setModalErr("تصویر کارت بانکی را بارگذاری کنید."); return; }
     setAdding(true);
     setModalErr("");
     try {
-      await api.cards.add({ cardNumber: digits, holderName: holder.trim(), cardImage });
+      const body = { cardNumber: digits, holderName: holder.trim(), cardImage };
+      if (editing) await api.cards.update(editing.id, body);
+      else await api.cards.add(body);
       setOpen(false);
       await load();
-      setNote({ ok: true, text: "کارت ثبت شد و برای تأیید به پشتیبانی ارسال شد." });
+      setNote({ ok: true, text: editing ? "کارت اصلاح شد و دوباره برای بررسی ارسال شد." : "کارت ثبت شد و برای تأیید به پشتیبانی ارسال شد." });
     } catch (e) {
-      setModalErr(e instanceof Error ? e.message : "ثبت کارت ناموفق بود.");
+      setModalErr(e instanceof Error ? e.message : (editing ? "ویرایش کارت ناموفق بود." : "ثبت کارت ناموفق بود."));
     } finally {
       setAdding(false);
     }
@@ -97,7 +125,7 @@ export default function CardsPage() {
         {note && <p className={`mb-4 text-sm ${note.ok ? "text-emerald-600" : "text-rose-600"}`}>{note.text}</p>}
 
         <p className="mb-4 text-xs leading-6" style={{ color: "var(--ac-muted)" }}>
-          پس از ثبت کارت، امکان حذف آن توسط شما وجود ندارد؛ در صورت نیاز به حذف یا تغییر کارت با پشتیبانی در تماس باشید.
+          پس از ثبت کارت، امکان حذف آن توسط شما وجود ندارد. اگر کارتی رد شد، می‌توانید همان را ویرایش کنید و دوباره بفرستید؛ برای حذف یا تغییر کارتِ تأییدشده با پشتیبانی در تماس باشید.
         </p>
 
         {loading ? (
@@ -119,6 +147,17 @@ export default function CardsPage() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
+                  {/* Only a rejected card can be corrected — an approved one is what backs the owner's level 1,
+                      and a pending one is already in front of support. */}
+                  {c.status === "Rejected" && (
+                    <button
+                      onClick={() => openEdit(c)}
+                      className="h-9 rounded-xl border border-[color:var(--ac-panel-border)] px-4 text-xs font-bold transition hover:bg-[color:var(--ac-panel-bg)]"
+                      style={{ color: "var(--ac-title)" }}
+                    >
+                      ویرایش و ارسال دوباره
+                    </button>
+                  )}
                   <span className={`rounded-lg px-2.5 py-1 text-xs font-bold ${statusBadge[c.status].cls}`}>{statusBadge[c.status].label}</span>
                 </div>
               </li>
@@ -135,7 +174,7 @@ export default function CardsPage() {
             style={{ background: "var(--ac-panel-bg)", border: "1px solid var(--ac-panel-border)" }}
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-bold" style={{ color: "var(--ac-title)" }}>افزودن کارت بانکی</h3>
+              <h3 className="text-lg font-bold" style={{ color: "var(--ac-title)" }}>{editing ? "ویرایش کارت بانکی" : "افزودن کارت بانکی"}</h3>
               <button onClick={() => !adding && setOpen(false)} className="transition hover:opacity-60" style={{ color: "var(--ac-muted)" }}>✕</button>
             </div>
 
@@ -175,7 +214,13 @@ export default function CardsPage() {
                 />
 
                 <label className="mb-2 block text-sm font-bold" style={{ color: "var(--ac-text)" }}>نام روی کارت</label>
-                <input value={holder} onChange={(e) => setHolder(e.target.value)} placeholder="نام و نام خانوادگی صاحب کارت" className={`${inputCls} mb-4`} />
+                <input
+                  value={holder}
+                  onChange={(e) => setHolder(persianOnly(e.target.value))}
+                  placeholder="نام و نام خانوادگی صاحب کارت (فارسی)"
+                  className={`${inputCls} mb-1`}
+                />
+                <p className="mb-4 text-xs" style={{ color: "var(--ac-muted)" }}>فقط حروف فارسی پذیرفته می‌شود.</p>
 
                 {/* The most common reason a card is turned down is a screenshot of the bank app or a virtual card
                     instead of a photo of the card itself — so the field says what it wants before they pick a file. */}
@@ -197,14 +242,14 @@ export default function CardsPage() {
                 <div className="mt-5 flex gap-3">
                   <button
                     onClick={submit}
-                    disabled={adding || digits.length !== 16 || !holder.trim() || !cardImage}
+                    disabled={adding || digits.length !== 16 || !isPersianName(holder) || !cardImage}
                     className="h-12 flex-1 rounded-xl text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-60"
                     style={{ background: "var(--ac-btn)" }}
                   >
-                    {adding ? "در حال ثبت..." : "ثبت کارت"}
+                    {adding ? "در حال ارسال..." : editing ? "ثبت تغییرات" : "ثبت کارت"}
                   </button>
                   <button
-                    onClick={() => setStep(0)}
+                    onClick={() => (editing ? setOpen(false) : setStep(0))}
                     disabled={adding}
                     className="h-12 rounded-xl border border-[color:var(--ac-panel-border)] px-6 text-sm font-bold transition hover:bg-[color:var(--ac-menu-hover)] disabled:opacity-60"
                     style={{ color: "var(--ac-text)" }}

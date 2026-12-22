@@ -177,6 +177,9 @@ public interface IDataStore
     IReadOnlyList<BankCard> GetUserCards(int userId);
     BankCard? GetCard(int id);
     AddCardResult AddCard(int userId, string cardNumber, string holderName, string cardImage);
+    // Corrects a card of the user's own that was rejected, and sends it back for review — rejected only,
+    // see UpdateCard. Same result shape as AddCard: the card, or the first thing wrong with the input.
+    AddCardResult UpdateCard(int userId, int cardId, string cardNumber, string holderName, string cardImage);
     BankCard? SetCardStatus(int id, BankCardStatus status, string? note);
     // A staff decision (panel or bot): applied only while the card is still Pending — see Decision.
     Decision<BankCard> DecideCard(int id, BankCardStatus status, string? note, string via, string? by);

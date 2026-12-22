@@ -27,15 +27,8 @@ public sealed partial class SqliteDataStore
         {
             var user = LoadUser(conn, tx, userId);
             if (user is null) return new AddCardResult(null, "کاربر یافت نشد.");
-            var digits = InputValidation.DigitsOnly(cardNumber);
-            if (digits.Length != 16) return new AddCardResult(null, "شماره کارت باید ۱۶ رقم باشد.");
-            if (!InputValidation.PassesLuhn(digits)) return new AddCardResult(null, "شماره کارت نامعتبر است.");
-            var name = (holderName ?? "").Trim();
-            if (name.Length == 0) return new AddCardResult(null, "نام صاحب کارت را وارد کنید.");
-            if (string.IsNullOrWhiteSpace(cardImage)) return new AddCardResult(null, "تصویر کارت بانکی را بارگذاری کنید.");
-            var dup = conn.Query<string>("SELECT DataJson FROM Cards WHERE UserId=@userId", new { userId }, tx)
-                .Select(j => Deserialize<BankCard>(j)!).Any(c => c.CardNumber == digits);
-            if (dup) return new AddCardResult(null, "این کارت قبلاً ثبت شده است.");
+            if (CheckCardInput(conn, tx, userId, cardNumber, holderName, cardImage, null) is var (digits, name, error) && error is not null)
+                return new AddCardResult(null, error);
 
             var card = new BankCard
             {
@@ -52,6 +45,57 @@ public sealed partial class SqliteDataStore
             AppendOutbox(conn, tx, "Cards", id, SyncOp.Upsert, json);
             return new AddCardResult(card, null);
         });
+
+    // A card turned down is corrected in place instead of being registered again: the user fixes whatever
+    // support asked for — most often the photo — and the same record goes back for review. ONLY while it is
+    // rejected. An approved card is the evidence behind the owner's level 1, and a pending one is already in
+    // front of staff and may be sitting in the receipt bot's chat; editing either underneath them would mean
+    // a decision taken on something other than what was reviewed.
+    public AddCardResult UpdateCard(int userId, int cardId, string cardNumber, string holderName, string cardImage) =>
+        WriteTx<AddCardResult>((conn, tx) =>
+        {
+            var row = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Cards WHERE Id=@id", new { id = cardId }, tx);
+            if (row is null) return new AddCardResult(null, "کارت یافت نشد.");
+            var card = Deserialize<BankCard>(row)!;
+            if (card.UserId != userId) return new AddCardResult(null, "این کارت متعلق به شما نیست.");
+            if (card.Status != BankCardStatus.Rejected)
+                return new AddCardResult(null, "فقط کارتی که رد شده قابل ویرایش است.");
+            if (CheckCardInput(conn, tx, userId, cardNumber, holderName, cardImage, cardId) is var (digits, name, error) && error is not null)
+                return new AddCardResult(null, error);
+
+            card.CardNumber = digits; card.HolderName = name; card.CardImage = cardImage.Trim();
+            card.Bank = BankFromCard(digits);
+            // Back to square one for review, and the old rejection goes with it: the note, and the decision
+            // trail the panel and the bot read to tell an already-settled card from a fresh one.
+            card.Status = BankCardStatus.Pending;
+            card.Note = null; card.RejectionReason = null;
+            card.DecidedVia = null; card.DecidedBy = null; card.DecidedAtUtc = null;
+            card.TelegramChatId = null; card.TelegramMessageId = null;
+            card.Date = Today();
+            var json = Serialize(card);
+            conn.Execute("UPDATE Cards SET Status=@s, DataJson=@d WHERE Id=@id", new { s = (int)card.Status, d = json, id = cardId }, tx);
+            AppendOutbox(conn, tx, "Cards", cardId, SyncOp.Upsert, json);
+            return new AddCardResult(card, null);
+        });
+
+    // Shared by registering and correcting a card: the normalized number and name, or the first thing wrong
+    // with them. skipCardId leaves a card out of the duplicate check, so correcting one does not collide with
+    // itself.
+    private (string Digits, string Name, string? Error) CheckCardInput(
+        SqliteConnection conn, SqliteTransaction tx, int userId, string cardNumber, string holderName, string cardImage, int? skipCardId)
+    {
+        var digits = InputValidation.DigitsOnly(cardNumber);
+        if (digits.Length != 16) return ("", "", "شماره کارت باید ۱۶ رقم باشد.");
+        if (!InputValidation.PassesLuhn(digits)) return ("", "", "شماره کارت نامعتبر است.");
+        var name = (holderName ?? "").Trim();
+        if (name.Length == 0) return ("", "", "نام صاحب کارت را وارد کنید.");
+        if (!InputValidation.IsPersianName(name)) return ("", "", "نام صاحب کارت باید فقط با حروف فارسی نوشته شود.");
+        if (string.IsNullOrWhiteSpace(cardImage)) return ("", "", "تصویر کارت بانکی را بارگذاری کنید.");
+        var dup = conn.Query("SELECT Id, DataJson FROM Cards WHERE UserId=@userId", new { userId }, tx)
+            .Any(r => (int)(long)r.Id != skipCardId && Deserialize<BankCard>((string)r.DataJson)!.CardNumber == digits);
+        if (dup) return ("", "", "این کارت قبلاً ثبت شده است.");
+        return (digits, name, null);
+    }
 
     public BankCard? SetCardStatus(int id, BankCardStatus status, string? note) =>
         WriteTx<BankCard?>((conn, tx) =>

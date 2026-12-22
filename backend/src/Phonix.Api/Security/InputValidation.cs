@@ -55,6 +55,28 @@ public static class InputValidation
         return sum % 10 == 0;
     }
 
+    // The name on a bank card is checked against the photo of that card and against the owner's documents,
+    // both of which are Persian — a Latin transliteration cannot be compared with either, so one is refused
+    // rather than left for staff to guess at. Spaces and the zero-width non-joiner (نیم‌فاصله) hold Persian
+    // names together and are allowed between letters; digits, Latin letters, punctuation and the decorative
+    // tatweel are not part of a name.
+    public static bool IsPersianName(string? raw)
+    {
+        var value = (raw ?? "").Trim();
+        if (value.Length is < 3 or > 60) return false;
+        var letters = 0;
+        foreach (var ch in value)
+        {
+            if (ch is ' ' or '\u200c') continue;                                      // space, ZWNJ
+            if (ch is '\u0640') return false;                                         // tatweel (ـــ)
+            if (ch is >= '\u0660' and <= '\u0669' or >= '\u06F0' and <= '\u06F9') return false;  // ٠-٩ and ۰-۹
+            if (ch is >= '\u066A' and <= '\u066D') return false;                      // ٪ ٫ ٬ ٭
+            if (ch is >= '\u0621' and <= '\u06CC') { letters++; continue; }           // Arabic/Persian letters
+            return false;
+        }
+        return letters >= 2;
+    }
+
     // Iranian national-id (کد ملی) checksum: 10 digits, a weighted mod-11 control digit; all-identical
     // sequences (e.g. 0000000000) are rejected even though they would otherwise satisfy the formula.
     public static bool IsValidNationalId(string? raw)

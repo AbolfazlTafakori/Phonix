@@ -82,6 +82,28 @@ public class CardsController : ControllerBase
         return result.Card!;
     }
 
+    // Corrects a card of the user's own after it was turned down, instead of making them register a second
+    // one and leaving staff to work out which is current. The store allows this only while the card is
+    // rejected, and sends it back to Pending — so the review the bot and the panel share starts afresh.
+    [HttpPut("{id:int}")]
+    public ActionResult<BankCard> Update(int id, AddCardInput input)
+    {
+        if (this.CurrentUserId() is not int userId) return Unauthorized();
+        // Same rule as Add: a photo sent with the correction must be one this user uploaded. Keeping the
+        // card's existing photo is not an upload at all, and an older card may store it in a form that
+        // carries no owner — so the value already on the card is let through unchanged, and correcting only
+        // the name never turns into "re-upload the photo". The card itself is still the user's own: the
+        // store refuses one that is not, whatever image id was named here.
+        var current = _store.GetCard(id);
+        var keepsCurrentImage = current is not null && current.CardImage == (input.CardImage ?? "");
+        if (!keepsCurrentImage && _files.OwnerOf(input.CardImage ?? "") != userId)
+            return BadRequest("تصویر کارت نامعتبر است. دوباره بارگذاری کنید.");
+        var result = _store.UpdateCard(userId, id, input.CardNumber ?? "", input.HolderName ?? "", input.CardImage ?? "");
+        if (result.Error is not null) return BadRequest(result.Error);
+        _ = _bot.NotifyCardAsync(result.Card!);
+        return result.Card!;
+    }
+
     // Only staff can delete a card. A user may register a card but cannot remove it themselves — once
     // submitted it stays on record for the support team to verify or revoke.
     [Authorize(Roles = AuthExtensions.StaffRoles)]

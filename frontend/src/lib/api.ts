@@ -1006,6 +1006,10 @@ export const api = {
     forUser: (userId: number) => request<BankCard[]>(`/cards/user/${userId}`),
     list: (params?: { status?: BankCardStatus }) => request<BankCard[]>(`/cards${qs(params)}`),
     add: (body: { cardNumber: string; holderName: string; cardImage: string }) => request<BankCard>("/cards", { method: "POST", body: json(body) }),
+    // Corrects the user's own card after it was rejected; the server allows it only in that state and puts
+    // the card back in the review queue.
+    update: (id: number, body: { cardNumber: string; holderName: string; cardImage: string }) =>
+      request<BankCard>(`/cards/${id}`, { method: "PUT", body: json(body) }),
     remove: (id: number) => request<void>(`/cards/${id}`, { method: "DELETE" }),
     approve: (id: number) => request<BankCard>(`/cards/${id}/approve`, { method: "POST" }),
     reject: (id: number, note?: string) => request<BankCard>(`/cards/${id}/reject`, { method: "POST", body: json({ note: note ?? null }) }),
