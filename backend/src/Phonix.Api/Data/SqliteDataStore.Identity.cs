@@ -180,6 +180,55 @@ public sealed partial class SqliteDataStore
             return new Decision<KycRequest>(req, true);
         });
 
+    // Reverses an approval that has already been applied. DecideKyc deliberately refuses anything but a
+    // Pending request, so an identity approved by mistake — in the panel or with one tap in the receipt bot —
+    // had no way back from the KYC page at all; the only route was dropping the tier from the users drawer,
+    // which an operator reviewing documents never sees.
+    public Decision<KycRequest> RevokeKyc(int id, string? note, string via, string? by) =>
+        WriteTx((conn, tx) =>
+        {
+            var kj = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Kyc WHERE Id=@id", new { id }, tx);
+            if (kj is null) return new Decision<KycRequest>(null, false);
+            var req = Deserialize<KycRequest>(kj)!;
+            if (req.Status != KycStatus.Approved) return new Decision<KycRequest>(req, false);
+            req.DecidedVia = via;
+            req.DecidedBy = string.IsNullOrWhiteSpace(by) ? null : by.Trim();
+            req.DecidedAtUtc = DateTime.UtcNow;
+            ApplyKycStatus(conn, tx, req, KycStatus.Rejected, note);
+            DropLevelTwo(conn, tx, req.UserId);
+            return new Decision<KycRequest>(req, true);
+        });
+
+    // Removes the record outright, so the user starts a level-2 submission from scratch rather than editing a
+    // rejected one. An approved record takes the tier down with it: deleting the evidence while leaving the
+    // user at level 2 would be worse than the approval it was meant to undo.
+    public bool DeleteKyc(int id) =>
+        WriteTx((conn, tx) =>
+        {
+            var kj = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Kyc WHERE Id=@id", new { id }, tx);
+            if (kj is null) return false;
+            var req = Deserialize<KycRequest>(kj)!;
+            if (req.Status == KycStatus.Approved) DropLevelTwo(conn, tx, req.UserId);
+            conn.Execute("DELETE FROM Kyc WHERE Id=@id", new { id }, tx);
+            AppendOutbox(conn, tx, "Kyc", id, SyncOp.Delete, null);
+            return true;
+        });
+
+    // Takes a user off level 2 once their KYC no longer backs it. Level 1 is an approved bank card, so the
+    // tier is rederived from the cards the user actually holds instead of assuming 1. Verified is cleared in
+    // the same write, which is also what keeps HealVerificationLevels from restoring level 2 on next start.
+    private void DropLevelTwo(SqliteConnection conn, SqliteTransaction tx, int userId)
+    {
+        var user = LoadUser(conn, tx, userId);
+        if (user is null || user.VerificationLevel < 2) return;
+        var hasApprovedCard = conn.Query<string>("SELECT DataJson FROM Cards", transaction: tx)
+            .Select(j => Deserialize<BankCard>(j)!)
+            .Any(c => c.UserId == userId && c.Status == BankCardStatus.Approved);
+        user.VerificationLevel = hasApprovedCard ? 1 : 0;
+        user.Verified = false;
+        UpsertUser(conn, tx, user);
+    }
+
     private void ApplyKycStatus(SqliteConnection conn, SqliteTransaction tx, KycRequest req, KycStatus status, string? note)
     {
         var id = req.Id;

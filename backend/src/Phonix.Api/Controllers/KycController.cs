@@ -115,6 +115,31 @@ public class KycController : ControllerBase
     [HttpPost("{id:int}/reject")]
     public ActionResult<KycRequest> Reject(int id, KycActionInput? input) => Decide(id, KycStatus.Rejected, input?.Note);
 
+    // Undoes an approval. Approve/Reject above touch a Pending request only — correctly, so the panel and the
+    // bot can never both decide one — which left an identity approved in error with no way back from this
+    // page. This is the deliberate second step, not a re-decision: it refuses anything but an Approved
+    // request and takes the user back off level 2.
+    [Authorize(Roles = AuthExtensions.StaffRoles)]
+    [AdminPermission("kyc")]
+    [HttpPost("{id:int}/revoke")]
+    public ActionResult<KycRequest> Revoke(int id, KycActionInput? input)
+    {
+        var note = string.IsNullOrWhiteSpace(input?.Note) ? "تأیید احراز هویت پس از بررسی مجدد لغو شد." : input!.Note!.Trim();
+        var decision = _store.RevokeKyc(id, note, DecisionVia.Site, User.Identity?.Name);
+        if (decision.Item is not { } kyc) return NotFound();
+        if (!decision.Applied) return Conflict("فقط یک درخواست تأییدشده را می‌توان لغو کرد.");
+        _ = _mailer.KycDecidedAsync(kyc);
+        _ = _bot.ShowKycDecisionAsync(kyc);
+        return kyc;
+    }
+
+    // Removes the record entirely, so the user submits level 2 from scratch. An approved record loses the
+    // user their level 2 on the way out — see DeleteKyc.
+    [Authorize(Roles = AuthExtensions.StaffRoles)]
+    [AdminPermission("kyc")]
+    [HttpDelete("{id:int}")]
+    public IActionResult Delete(int id) => _store.DeleteKyc(id) ? NoContent() : NotFound();
+
     // Applies the decision and tells the owner. Only a Pending request can be decided, here or in the receipt bot —
     // whichever comes first; one already decided is refused with where it was decided.
     private ActionResult<KycRequest> Decide(int id, KycStatus status, string? note)

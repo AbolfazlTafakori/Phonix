@@ -676,6 +676,10 @@ export const api = {
     submit: (body: KycInput) => request<KycRequest>("/kyc", { method: "POST", body: json(body) }),
     approve: (id: number) => request<KycRequest>(`/kyc/${id}/approve`, { method: "POST" }),
     reject: (id: number, note?: string) => request<KycRequest>(`/kyc/${id}/reject`, { method: "POST", body: json({ note: note ?? null }) }),
+    // Undoes an approval already applied (approve/reject only ever touch a Pending request) and takes the
+    // user back off level 2; the server refuses anything that is not currently approved.
+    revoke: (id: number, note?: string) => request<KycRequest>(`/kyc/${id}/revoke`, { method: "POST", body: json({ note: note ?? null }) }),
+    remove: (id: number) => request<void>(`/kyc/${id}`, { method: "DELETE" }),
     // uploads a KYC image to protected storage and returns its opaque id (stored as cardImage/selfieImage).
     upload: (file: File) => uploadPhoto("/kyc/upload", file),
     imageSrc: (value: string) => protectedSrc("kyc", value),

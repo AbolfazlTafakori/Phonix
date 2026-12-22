@@ -63,6 +63,35 @@ export default function AdminKycPage() {
       setBusy(null);
     }
   }
+  // Undoing an approval, which approve/reject cannot do: they only ever act on a pending request. The user
+  // loses level 2 on the server, so it is confirmed first and the reason is passed on to them.
+  async function revoke(k: KycRequest) {
+    if (!confirm(`تأیید احراز هویت «${k.fullName}» لغو شود؟ سطح کاربر به سطح قبلی برمی‌گردد.`)) return;
+    const note = prompt("دلیل لغو (اختیاری):") ?? "";
+    setBusy(k.id);
+    setActionError("");
+    try {
+      const updated = await api.kyc.revoke(k.id, note);
+      setItems((p) => p.map((x) => (x.id === k.id ? updated : x)));
+    } catch (e) {
+      await refused(e);
+    } finally {
+      setBusy(null);
+    }
+  }
+  async function remove(k: KycRequest) {
+    if (!confirm(`درخواست «${k.fullName}» حذف شود؟ این کار برگشت‌پذیر نیست و کاربر باید مدارک را دوباره بفرستد.`)) return;
+    setBusy(k.id);
+    setActionError("");
+    try {
+      await api.kyc.remove(k.id);
+      setItems((p) => p.filter((x) => x.id !== k.id));
+    } catch (e) {
+      await refused(e);
+    } finally {
+      setBusy(null);
+    }
+  }
   async function reject(k: KycRequest) {
     const note = prompt("دلیل رد (اختیاری):") ?? "";
     setBusy(k.id);
@@ -143,11 +172,21 @@ export default function AdminKycPage() {
                     {busy === k.id ? <Spinner /> : <><AdminIcon name="check" className="h-4 w-4" /> تأیید هویت</>}
                   </button>
                 )}
-                {k.status !== "Rejected" && (
+                {k.status === "Pending" && (
                   <button onClick={() => reject(k)} disabled={busy === k.id} className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 text-xs font-bold text-rose-400 transition hover:bg-rose-500/25 active:scale-[0.98] lg:h-9">
                     <AdminIcon name="close" className="h-4 w-4" /> رد
                   </button>
                 )}
+                {/* An approved identity is undone here rather than with the "رد" button above, which the server
+                    only applies to a pending request — so a mistaken approval used to be stuck. */}
+                {k.status === "Approved" && (
+                  <button onClick={() => revoke(k)} disabled={busy === k.id} className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 text-xs font-bold text-rose-400 transition hover:bg-rose-500/25 active:scale-[0.98] lg:h-9">
+                    {busy === k.id ? <Spinner /> : <><AdminIcon name="close" className="h-4 w-4" /> لغو تأیید</>}
+                  </button>
+                )}
+                <button onClick={() => remove(k)} disabled={busy === k.id} title="حذف درخواست" className="grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-white/10 text-white/50 transition hover:border-rose-500/50 hover:text-rose-400 lg:h-9 lg:w-9">
+                  <AdminIcon name="trash" className="h-4 w-4" />
+                </button>
               </div>
             </Card>
           ))}
