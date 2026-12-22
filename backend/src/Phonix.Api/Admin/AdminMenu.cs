@@ -71,6 +71,7 @@ public static class AdminMenu
             new("cards",         "تأیید کارت بانکی",   "card",   "/admin/cards",         Badge: AdminBadge.PendingCards),
             new("users",         "مدیریت کاربران",     "users",  "/admin/users"),
             new("notifications", "اعلان‌ها و پیام‌ها",  "bell",   "/admin/notifications"),
+            new("broadcast",     "پیام همگانی",        "mail",   "/admin/broadcast"),
         }),
         new("catalog", "محصولات و انبار", UserRole.Support, new AdminMenuItem[]
         {

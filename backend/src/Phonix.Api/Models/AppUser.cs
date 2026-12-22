@@ -43,6 +43,10 @@ public class AppUser
     public bool Blocked { get; set; }
     public string JoinedAt { get; set; } = "";
     public string? Note { get; set; }
+    // Labels staff put on a customer to address them as a group later — "عمده‌فروش", "مشتری ویژه". Free text
+    // on purpose: a shop invents these as it goes, and a fixed list would be one more thing to maintain in
+    // the panel. Normalized (trimmed, de-duplicated) wherever it is written.
+    public List<string> Tags { get; set; } = new();
     public int? ReferredBy { get; set; }
     // Nonce embedded in every issued (stateless) session token. Rotating it invalidates all of this
     // user's outstanding cookies at once — e.g. after a password change. Empty is a valid initial value.

@@ -374,6 +374,8 @@ export type User = {
   // True only for the owner account (username matches PHONIX_OWNER_USERNAME). Gates owner-only areas like
   // the V2Ray panel settings.
   isOwner: boolean;
+  // Labels staff put on this customer, used to address them as a group from the broadcast page.
+  tags: string[];
 };
 
 export type AuthResult = { token: string; user: User };
@@ -745,6 +747,7 @@ export type UserUpdateInput = Partial<{
   blocked: boolean;
   note: string;
   verificationLevel: number;
+  tags: string[];
 }>;
 
 export type WalletInput = { amount: number; reason?: string };
@@ -1733,3 +1736,13 @@ export type Invoice = {
   excludedCount: number;
   excludedRefund: number;
 };
+
+// ── Panel broadcast (one message, many customers) ───────────────────────────────────────────────────
+export type BroadcastSegment =
+  | "All" | "Buyers" | "NonBuyers" | "WalletHolders" | "Verified" | "TelegramLinked" | "Tagged" | "Picked";
+
+export type BroadcastAudience = { segment: BroadcastSegment; tags?: string[]; userIds?: number[] };
+export type BroadcastChannels = { notification: boolean; email: boolean; ticket: boolean };
+export type BroadcastPerson = { id: number; name: string; email: string; canEmail: boolean };
+export type BroadcastPreview = { total: number; emailable: number; sample: BroadcastPerson[] };
+export type BroadcastResult = { total: number; notified: number; ticketed: number; emailQueued: number };

@@ -41,6 +41,10 @@ public interface IUserMailer
     // The same, to every customer with a verified address. Paced, and meant to be run in the background:
     // returns once the last one has gone. Returns how many were attempted.
     Task<int> BroadcastStaffMessageAsync(string title, string body, string? link, CancellationToken ct = default);
+    // The same message to a CHOSEN set of customers (the panel's targeted broadcast). Paced like the
+    // everyone-broadcast and meant for the background; returns how many addresses were written to.
+    Task<int> SendStaffMessageToAsync(IReadOnlyList<int> userIds, string title, string body, string? link,
+        CancellationToken ct = default);
     // The one-time code for linking Telegram. Email only — never to a chat — and the caller is told whether it
     // went, because without it the customer has nothing to send the bot.
     Task<bool> TelegramLinkCodeAsync(AppUser user, string code, int minutes, string botUsername);
@@ -287,6 +291,30 @@ public sealed class UserMailer : IUserMailer
             }
             _logger.LogInformation("Broadcast \"{Title}\" sent to {Count} linked Telegram chats", title, linked.Count);
         }
+        return sent;
+    }
+
+    public async Task<int> SendStaffMessageToAsync(IReadOnlyList<int> userIds, string title, string body,
+        string? link, CancellationToken ct = default)
+    {
+        var mail = EmailTemplates.StaffMessage(title, body, MessageUrl(link));
+        // One mail per ADDRESS, not per account: two accounts sharing an address would otherwise get the
+        // same announcement twice in a row, which reads as a malfunction.
+        var recipients = userIds.Distinct()
+            .Select(_store.GetUser)
+            .Where(u => u is not null && u.EmailVerified && u.Email.Length > 0)
+            .Select(u => u!.Email)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var sent = 0;
+        foreach (var to in recipients)
+        {
+            if (ct.IsCancellationRequested) break;
+            await SendAsync(to, title.Trim(), mail);
+            sent++;
+            try { await Task.Delay(BroadcastPace, ct); } catch (OperationCanceledException) { break; }
+        }
+        _logger.LogInformation("Targeted message \"{Title}\" emailed to {Sent} of {Total} customers", title, sent, recipients.Count);
         return sent;
     }
 

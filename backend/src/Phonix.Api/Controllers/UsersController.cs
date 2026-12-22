@@ -114,6 +114,9 @@ public class UsersController : ControllerBase
             if (input.Verified is bool verified) u.Verified = verified;
             if (input.Blocked is bool blocked) u.Blocked = blocked;
             if (input.Note is not null) u.Note = input.Note;
+            // Labels are how this customer is reached as part of a group later, so they go through the same
+            // normalization the broadcast matches on — otherwise " VIP " and "vip" would be two groups.
+            if (input.Tags is not null) u.Tags = BroadcastRules.NormalizeTags(input.Tags);
         });
         if (!ok) return NotFound();
         // identity tier goes through the dedicated path so a downgrade also revokes the backing card/KYC.

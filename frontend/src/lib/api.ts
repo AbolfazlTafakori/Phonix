@@ -86,6 +86,10 @@ import type {
   Ticket,
   TicketStatus,
   TicketPriority,
+  BroadcastAudience,
+  BroadcastChannels,
+  BroadcastPreview,
+  BroadcastResult,
   OverviewStats,
   TopProductStat,
   ServerStatus,
@@ -1012,6 +1016,23 @@ export const api = {
       request<AdminNotification>("/notifications", { method: "POST", body: json(body) }),
     all: () => request<AdminNotification[]>("/notifications/all"),
     remove: (id: number) => request<void>(`/notifications/${id}`, { method: "DELETE" }),
+  },
+  // One message to a chosen group of customers, through the bell, their mailbox, a ticket, or all three.
+  broadcast: {
+    tags: () => request<string[]>("/broadcast/tags"),
+    preview: (audience: BroadcastAudience) =>
+      request<BroadcastPreview>("/broadcast/preview", { method: "POST", body: json(audience) }),
+    // Returns as soon as the bell and the tickets are written; mail is paced in the background, so
+    // emailQueued is how many addresses it will work through, not how many have already gone.
+    send: (body: {
+      audience: BroadcastAudience;
+      channels: BroadcastChannels;
+      title: string;
+      body: string;
+      link?: string | null;
+      ticketDepartment?: string | null;
+      ticketPriority?: TicketPriority | null;
+    }) => request<BroadcastResult>("/broadcast", { method: "POST", body: json(body) }),
   },
   cards: {
     forUser: (userId: number) => request<BankCard[]>(`/cards/user/${userId}`),

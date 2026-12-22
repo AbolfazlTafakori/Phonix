@@ -23,7 +23,7 @@ const levelLabel = (n: number) => `سطح ${["۰", "۱", "۲"][n] ?? n}`;
 type RoleFilter = UserRole | "all";
 type StatusFilter = "all" | "active" | "blocked";
 
-type Draft = { name: string; email: string; phone: string; role: UserRole; verificationLevel: number; blocked: boolean; note: string };
+type Draft = { name: string; email: string; phone: string; role: UserRole; verificationLevel: number; blocked: boolean; note: string; tags: string[] };
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -263,6 +263,7 @@ function UserDrawer({
         verificationLevel: user.verificationLevel,
         blocked: user.blocked,
         note: user.note ?? "",
+        tags: user.tags ?? [],
       });
       setWalletAmount(0);
       setWalletReason("");
@@ -456,6 +457,21 @@ function UserDrawer({
               className={`${inputCls} mt-2 h-10 w-full`}
             />
           </div>
+
+          {/* Labels are what the broadcast page addresses people by, so they are edited where the customer
+              is: typing one here is how a group comes into being. */}
+          <label>
+            <span className="mb-2 block text-sm text-white/70">برچسب‌ها (دسته‌بندی کاربر)</span>
+            <input
+              value={draft.tags.join("، ")}
+              onChange={(e) => set("tags", e.target.value.split(/[،,]/).map((t) => t.trim()).filter(Boolean))}
+              className={inputCls}
+              placeholder="مثلاً: مشتری ویژه، عمده‌فروش"
+            />
+            <span className="mt-1.5 block text-[11px] leading-5 text-white/40">
+              با ویرگول از هم جدا کنید. از صفحه‌ی «پیام همگانی» می‌توانید برای هر برچسب جداگانه پیام بفرستید.
+            </span>
+          </label>
 
           <label>
             <span className="mb-2 block text-sm text-white/70">یادداشت داخلی</span>
