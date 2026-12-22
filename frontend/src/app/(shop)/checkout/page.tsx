@@ -246,7 +246,7 @@ export default function CheckoutPage() {
     setApplyingCode(true);
     setCodeError("");
     try {
-      const lines = items.map((i) => ({ productId: i.productId, lineTotal: i.price * i.quantity }));
+      const lines = items.map((i) => ({ productId: i.productId, lineTotal: i.price * i.quantity, planId: i.planId ?? null }));
       const result = await api.discounts.validate(code, total, lines);
       if (result.valid) {
         setDiscount(result);

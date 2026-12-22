@@ -231,7 +231,7 @@ public sealed partial class SqliteDataStore
 
             var subtotal = lines.Sum(l => l.LineTotal);
             var discount = ResolveDiscountTx(conn, tx, discountCode,
-                lines.Select(l => new DiscountLine(l.ProductId, l.LineTotal)).ToList());
+                lines.Select(l => new DiscountLine(l.ProductId, l.LineTotal, l.PlanId)).ToList());
             if (discount.Error is not null) return new PlaceOrderResult(null, discount.Error);
             var goodsTotal = subtotal - discount.Amount;
 
@@ -291,6 +291,9 @@ public sealed partial class SqliteDataStore
                 UserId = buyer.Id, UserName = name, PaymentMethod = paymentMethod, Items = lines, Units = units,
                 Subtotal = subtotal, DiscountCode = discount.Code?.Code, DiscountAmount = discount.Amount,
                 DiscountProductIds = discount.Code?.ProductIds is { Count: > 0 } only ? only.ToList() : new(),
+                DiscountPlanPicks = discount.Code?.ProductIds is { Count: > 0 }
+                    ? (discount.Code!.PlanPicks ?? new()).Select(p => new DiscountPlanPick { ProductId = p.ProductId, PlanId = p.PlanId }).ToList()
+                    : new(),
                 WalletPaid = walletUsed, VatAmount = vat, FeeAmount = fee, Total = goodsTotal + vat + fee,
                 ReceiptUrl = remainder > 0 && !string.IsNullOrWhiteSpace(payment?.ReceiptUrl ?? bot?.ReceiptId)
                     ? (payment?.ReceiptUrl ?? bot!.ReceiptId).Trim() : null,
@@ -472,6 +475,7 @@ SELECT last_insert_rowid();",
             existing.IsActive = code.IsActive;
             existing.ExpiresAt = code.ExpiresAt;
             existing.ProductIds = code.ProductIds ?? new();
+            existing.PlanPicks = code.PlanPicks ?? new();
             var json = Serialize(existing);
             conn.Execute("UPDATE DiscountCodes SET Code = @Code, DataJson = @d WHERE Id = @id",
                 new { existing.Code, d = json, id = existing.Id }, tx);

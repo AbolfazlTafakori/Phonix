@@ -517,7 +517,11 @@ public sealed partial class TelegramCustomerBot
             Cell($"{Fa(d.UsedCount)} از {(d.UsageLimit > 0 ? Fa(d.UsageLimit) : "نامحدود")}", "🔢 استفاده"),
             Cell(d.MinOrder > 0 ? Toman(d.MinOrder) : "ندارد", "🛒 حداقل خرید"),
             Cell(d.ExpiresAt is DateTime e ? JalaliDate.Format(e) : "ندارد", "⏳ انقضا"),
-            Cell(d.ProductIds.Count > 0 ? $"{Fa(d.ProductIds.Count)} محصول" : "همه", "🛍 محصولات"),
+            Cell(d.ProductIds.Count > 0
+                ? d.PlanPicks.Count > 0
+                    ? $"{Fa(d.ProductIds.Count)} محصول ({Fa(d.PlanPicks.Count)} تای آن فقط یک پلن)"
+                    : $"{Fa(d.ProductIds.Count)} محصول"
+                : "همه", "🛍 محصولات"),
             Cell(d.IsActive ? "✅ فعال" : "⛔ غیرفعال", "📍 وضعیت"),
             new[] { Btn(d.IsActive ? "⛔ غیرفعال کردن" : "✅ فعال کردن", $"adm:dt:{d.Id}", d.IsActive ? Red : Green) },
             StaffNav("adm:dc"),

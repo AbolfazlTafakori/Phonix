@@ -11,8 +11,9 @@ namespace Phonix.Api.Data;
 public record StaffResult(AppUser? User, string? Error);
 public record AddCardResult(BankCard? Card, string? Error);
 public record DiscountResult(DiscountCode? Code, long Amount, string? Error);
-// One basket line as a discount code sees it: which product, and what the line costs in total.
-public record DiscountLine(int ProductId, long LineTotal);
+// One basket line as a discount code sees it: which product, which of its plans the buyer chose, and what
+// the line costs in total. PlanId is null for a product bought without a plan.
+public record DiscountLine(int ProductId, long LineTotal, int? PlanId = null);
 public record WithdrawalResult(Transaction? Tx, string? Error);
 public record PlaceOrderResult(Order? Order, string? Error);
 // SettledPayment: the order's still-pending receipt, when this action settled it too (approved with the order,

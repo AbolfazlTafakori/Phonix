@@ -514,8 +514,9 @@ export const api = {
     create: (body: DiscountCodeInput) => request<DiscountCode>("/discounts", { method: "POST", body: json(body) }),
     update: (id: number, body: DiscountCodeInput) => request<DiscountCode>(`/discounts/${id}`, { method: "PUT", body: json(body) }),
     remove: (id: number) => request<void>(`/discounts/${id}`, { method: "DELETE" }),
-    // Sent line by line so a code limited to certain products is priced against just those.
-    validate: (code: string, subtotal: number, items: { productId: number; lineTotal: number }[]) =>
+    // Sent line by line — with the plan each line is on — so a code limited to certain products, or to one
+    // plan of a product, is priced against just those.
+    validate: (code: string, subtotal: number, items: { productId: number; lineTotal: number; planId?: number | null }[]) =>
       request<DiscountResult>("/discounts/validate", { method: "POST", body: json({ code, subtotal, items }) }),
   },
   planTypes: {

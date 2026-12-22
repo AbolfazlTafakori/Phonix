@@ -725,7 +725,12 @@ export type DiscountCode = {
   expiresAt: string | null;
   // Products the code works on; empty = every product. When set, only those lines of the basket are discounted.
   productIds: number[];
+  // Products of productIds narrowed to one of their plans. A product with no entry here keeps working on
+  // all of its plans.
+  planPicks: DiscountPlanPick[];
 };
+
+export type DiscountPlanPick = { productId: number; planId: number };
 
 export type DiscountCodeInput = Omit<DiscountCode, "id" | "usedCount">;
 

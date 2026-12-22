@@ -211,6 +211,10 @@ public class Order
     // Recorded at checkout, so a refund later takes the discount back only from the accounts it actually
     // lowered — and editing the code afterwards changes nothing for an order already placed.
     public List<int> DiscountProductIds { get; set; } = new();
+    // And, for the products the code narrowed to one plan, which plan — recorded the same way and for the
+    // same reason. Without it a refund would spread the discount over lines of the same product that paid
+    // full price because they were on another plan.
+    public List<DiscountPlanPick> DiscountPlanPicks { get; set; } = new();
     // "telegram-bot" for an order bought inside the customer bot; null for the site.
     public string? PlacedVia { get; set; }
     public DateTime? PlacedAtUtc { get; set; }

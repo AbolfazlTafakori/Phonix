@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import type { DiscountCode, DiscountCodeInput, DiscountType, Product } from "@/lib/types";
+import type { DiscountCode, DiscountCodeInput, DiscountType, Product, ProductPlan } from "@/lib/types";
 import { formatToman, formatNumber, toFa } from "@/lib/format";
 import { Card, PageHeader, Spinner, Toggle, StatusBadge, Modal, DataTable, Field, inputCls, type Column } from "@/components/admin/ui";
 import AdminIcon from "@/components/admin/AdminIcon";
@@ -17,7 +17,17 @@ const emptyForm = (): DiscountCodeInput => ({
   isActive: true,
   expiresAt: null,
   productIds: [],
+  planPicks: [],
 });
+
+// What a plan is called in the dropdown: its own label where it has one (V2Ray plans do), otherwise the
+// "X ماهه" wording the storefront derives, with the plan type beside it so two plans of the same length are
+// still told apart.
+function planName(pl: ProductPlan): string {
+  const base = pl.label?.trim() || `${toFa(pl.months)} ماهه`;
+  const type = pl.type?.trim();
+  return type ? `${type} · ${base}` : base;
+}
 
 const typeLabel: Record<DiscountType, string> = { Percent: "درصدی", Fixed: "مبلغ ثابت" };
 
@@ -85,7 +95,7 @@ export default function AdminDiscountsPage() {
   }
   function openEdit(c: DiscountCode) {
     setEditingId(c.id);
-    setForm({ code: c.code, type: c.type, value: c.value, minOrder: c.minOrder, maxDiscount: c.maxDiscount, usageLimit: c.usageLimit, isActive: c.isActive, expiresAt: c.expiresAt, productIds: c.productIds ?? [] });
+    setForm({ code: c.code, type: c.type, value: c.value, minOrder: c.minOrder, maxDiscount: c.maxDiscount, usageLimit: c.usageLimit, isActive: c.isActive, expiresAt: c.expiresAt, productIds: c.productIds ?? [], planPicks: c.planPicks ?? [] });
     const { days, hours } = remainingDH(c.expiresAt);
     setExpDays(days);
     setExpHours(hours);
@@ -131,14 +141,35 @@ export default function AdminDiscountsPage() {
     setForm((f) => ({
       ...f,
       productIds: f.productIds.includes(id) ? f.productIds.filter((x) => x !== id) : [...f.productIds, id],
+      // Unchecking a product takes its plan narrowing with it; leaving it behind would silently come back
+      // the next time the product is ticked.
+      planPicks: f.productIds.includes(id) ? (f.planPicks ?? []).filter((p) => p.productId !== id) : (f.planPicks ?? []),
     }));
   }
+
+  // "" = every plan of that product, which is how a product with no pick behaves.
+  function pickPlan(productId: number, planId: string) {
+    setForm((f) => {
+      const rest = (f.planPicks ?? []).filter((p) => p.productId !== productId);
+      return { ...f, planPicks: planId ? [...rest, { productId, planId: Number(planId) }] : rest };
+    });
+  }
+
+  const pickedPlan = (productId: number) => (form.planPicks ?? []).find((p) => p.productId === productId)?.planId ?? "";
 
   // "All products", or the names it is limited to — a product deleted since is shown by its id.
   function scopeText(c: DiscountCode): string {
     const ids = c.productIds ?? [];
     if (ids.length === 0) return "همه محصولات";
-    const names = ids.map((id) => productName.get(id) ?? `محصول #${toFa(id)}`);
+    // A product pinned to one plan reads with that plan's current name beside it — plan numbers are
+    // positional, so seeing the live name is how a pick left over from an edited product gets noticed.
+    const names = ids.map((id) => {
+      const base = productName.get(id) ?? `محصول #${toFa(id)}`;
+      const pick = (c.planPicks ?? []).find((p) => p.productId === id);
+      if (!pick) return base;
+      const pl = products.find((p) => p.id === id)?.plans?.find((x) => x.id === pick.planId);
+      return `${base} (${pl ? planName(pl) : `پلن #${toFa(pick.planId)}`})`;
+    });
     return names.length <= 2 ? names.join("، ") : `${names.slice(0, 2).join("، ")} و ${toFa(names.length - 2)} مورد دیگر`;
   }
 
@@ -225,13 +256,14 @@ export default function AdminDiscountsPage() {
             <p className="mb-3 text-xs leading-5 text-white/40">
               اگر محصولی انتخاب شود، کد فقط روی همان محصولات اعمال می‌شود و برای سبدی که هیچ‌کدام از آن‌ها را ندارد کار نمی‌کند.
               در سبد ترکیبی، تخفیف فقط از مبلغ محصولات انتخاب‌شده کم می‌شود. اگر چیزی انتخاب نشود، کد روی همه محصولات کار می‌کند.
+              برای هر محصول انتخاب‌شده می‌توانید یک پلن مشخص هم تعیین کنید؛ آن‌وقت کد فقط روی همان پلن کار می‌کند و پلن‌های دیگرِ همان محصول کامل حساب می‌شوند.
             </p>
             <div className="mb-3 flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-3 py-2 text-xs">
               <span className={restricted ? "font-bold text-white" : "text-white/55"}>
                 {restricted ? `فقط ${toFa(form.productIds.length)} محصول انتخاب‌شده` : "همه محصولات"}
               </span>
               {restricted && (
-                <button type="button" onClick={() => set("productIds", [])} className="font-bold text-[#6f93ff] transition hover:text-white">
+                <button type="button" onClick={() => setForm((f) => ({ ...f, productIds: [], planPicks: [] }))} className="font-bold text-[#6f93ff] transition hover:text-white">
                   پاک کردن انتخاب‌ها
                 </button>
               )}
@@ -247,18 +279,37 @@ export default function AdminDiscountsPage() {
                   className={`${inputCls} mb-2 h-10`}
                 />
                 <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg bg-white/[0.02] p-1">
-                  {shownProducts.map((p) => (
-                    <label key={p.id} className="flex cursor-pointer items-center gap-3 rounded-md px-2 py-1.5 text-sm text-white/80 hover:bg-white/5">
-                      <input
-                        type="checkbox"
-                        checked={form.productIds.includes(p.id)}
-                        onChange={() => toggleProduct(p.id)}
-                        className="h-4 w-4 accent-[#3a64f2]"
-                      />
-                      <span className="flex-1 truncate">{p.name}</span>
-                      {!p.isActive && <span className="text-[10px] text-white/35">غیرفعال</span>}
-                    </label>
-                  ))}
+                  {shownProducts.map((p) => {
+                    const chosen = form.productIds.includes(p.id);
+                    const plans = (p.plans ?? []).filter((pl) => pl.isActive);
+                    return (
+                      <div key={p.id} className="rounded-md px-2 py-1.5 hover:bg-white/5">
+                        <label className="flex cursor-pointer items-center gap-3 text-sm text-white/80">
+                          <input
+                            type="checkbox"
+                            checked={chosen}
+                            onChange={() => toggleProduct(p.id)}
+                            className="h-4 w-4 accent-[#3a64f2]"
+                          />
+                          <span className="flex-1 truncate">{p.name}</span>
+                          {!p.isActive && <span className="text-[10px] text-white/35">غیرفعال</span>}
+                        </label>
+                        {/* Ticked and it has plans: narrow it to one of them, or leave it on all. */}
+                        {chosen && plans.length > 0 && (
+                          <select
+                            value={pickedPlan(p.id)}
+                            onChange={(e) => pickPlan(p.id, e.target.value)}
+                            className={`${inputCls} mt-1.5 h-9 text-xs`}
+                          >
+                            <option value="">همه پلن‌های این محصول</option>
+                            {plans.map((pl) => (
+                              <option key={pl.id} value={pl.id}>فقط {planName(pl)}</option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    );
+                  })}
                   {shownProducts.length === 0 && <p className="px-2 py-3 text-xs text-white/40">محصولی پیدا نشد.</p>}
                 </div>
               </>

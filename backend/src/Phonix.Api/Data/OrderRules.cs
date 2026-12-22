@@ -37,14 +37,25 @@ public static class OrderRules
         var limited = order.DiscountProductIds is { Count: > 0 };
         var discountShare = !limited
             ? Share(order.DiscountAmount, order.Subtotal)
-            : order.DiscountProductIds.Contains(unit.ProductId)
-                ? Share(order.DiscountAmount, order.Items.Where(i => order.DiscountProductIds.Contains(i.ProductId)).Sum(i => i.UnitPrice * (long)i.Quantity))
+            : DiscountCovered(order, unit.ProductId, unit.PlanId)
+                ? Share(order.DiscountAmount, order.Items
+                    .Where(i => DiscountCovered(order, i.ProductId, i.PlanId))
+                    .Sum(i => i.UnitPrice * (long)i.Quantity))
                 : 0;
         var net = Math.Max(0, price - discountShare);
         // VAT was charged on the discounted total; it comes back in proportion to what is actually refunded.
         var goods = order.Subtotal - order.DiscountAmount;
         var vatShare = goods > 0 ? (long)Math.Round(order.VatAmount * (double)net / goods, MidpointRounding.AwayFromZero) : 0;
         return net + vatShare + Share(order.FeeAmount, order.Subtotal);
+    }
+
+    // Which lines of a restricted code's order the discount actually came off — the same test the checkout
+    // applied, read from what the order recorded rather than from the code, which may have been edited since.
+    private static bool DiscountCovered(Order order, int productId, int? planId)
+    {
+        if (!order.DiscountProductIds.Contains(productId)) return false;
+        var pick = order.DiscountPlanPicks?.FirstOrDefault(p => p.ProductId == productId);
+        return pick is null || (planId is int chosen && chosen == pick.PlanId);
     }
 
     // What is still owed back to stock for a line: the portion of its quantity that is still genuinely

@@ -14,9 +14,11 @@ public static class DiscountRules
 
         // A restricted code only ever sees its own products' lines; everything below is priced on those.
         var restricted = dc.ProductIds is { Count: > 0 };
-        var eligible = restricted ? lines.Where(l => dc.ProductIds.Contains(l.ProductId)).ToList() : lines.ToList();
+        var eligible = restricted ? lines.Where(l => Covers(dc, l.ProductId, l.PlanId)).ToList() : lines.ToList();
         if (restricted && eligible.Count == 0)
-            return new DiscountResult(null, 0, "این کد تخفیف برای محصولات سبد خرید شما قابل استفاده نیست.");
+            return new DiscountResult(null, 0, dc.PlanPicks is { Count: > 0 }
+                ? "این کد تخفیف فقط برای پلن مشخصی فعال است و سبد خرید شما شامل آن نمی‌شود."
+                : "این کد تخفیف برای محصولات سبد خرید شما قابل استفاده نیست.");
         var basis = eligible.Sum(l => Math.Max(0, l.LineTotal));
 
         if (basis < dc.MinOrder)
@@ -28,5 +30,14 @@ public static class DiscountRules
         if (dc.Type == DiscountType.Percent && dc.MaxDiscount > 0) amount = Math.Min(amount, dc.MaxDiscount);
         amount = Math.Clamp(amount, 0, basis);
         return new DiscountResult(dc, amount, null);
+    }
+
+    // Whether a restricted code reaches one basket line: its product must be listed, and when that product
+    // was narrowed to a plan, the buyer must have chosen that plan.
+    public static bool Covers(DiscountCode dc, int productId, int? planId)
+    {
+        if (!dc.ProductIds.Contains(productId)) return false;
+        var pick = dc.PlanPicks?.FirstOrDefault(p => p.ProductId == productId);
+        return pick is null || (planId is int chosen && chosen == pick.PlanId);
     }
 }

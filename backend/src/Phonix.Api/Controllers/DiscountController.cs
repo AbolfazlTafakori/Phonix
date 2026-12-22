@@ -11,7 +11,7 @@ namespace Phonix.Api.Controllers;
 // those. A client that sends only `Subtotal` (a page loaded before this existed) is treated as one line of
 // no particular product: an unrestricted code previews as before, a restricted one as not applicable. The
 // preview is advisory either way — PlaceOrder re-prices every line from the catalogue and resolves again.
-public record DiscountValidateLine(int ProductId, long LineTotal);
+public record DiscountValidateLine(int ProductId, long LineTotal, int? PlanId = null);
 public record DiscountValidateInput(string Code, long Subtotal, List<DiscountValidateLine>? Items = null);
 public record DiscountResultDto(bool Valid, long Amount, long FinalTotal, string? Message);
 
@@ -63,7 +63,7 @@ public class DiscountController : ControllerBase
     public ActionResult<DiscountResultDto> Validate(DiscountValidateInput input)
     {
         var lines = input.Items is { Count: > 0 }
-            ? input.Items.Take(200).Select(i => new DiscountLine(i.ProductId, Math.Max(0, i.LineTotal))).ToList()
+            ? input.Items.Take(200).Select(i => new DiscountLine(i.ProductId, Math.Max(0, i.LineTotal), i.PlanId)).ToList()
             : new List<DiscountLine> { new(0, Math.Max(0, input.Subtotal)) };
         var subtotal = lines.Sum(l => l.LineTotal);
         var result = _store.ResolveDiscount(input.Code, lines);
@@ -71,7 +71,7 @@ public class DiscountController : ControllerBase
         return Ok(new DiscountResultDto(true, result.Amount, subtotal - result.Amount, null));
     }
 
-    private static void Normalize(DiscountCode input)
+    private void Normalize(DiscountCode input)
     {
         input.Code = input.Code.Trim();
         input.Value = input.Type == DiscountType.Percent
@@ -81,5 +81,14 @@ public class DiscountController : ControllerBase
         input.MaxDiscount = Math.Max(0L, input.MaxDiscount);
         input.UsageLimit = Math.Max(0, input.UsageLimit);
         input.ProductIds = (input.ProductIds ?? new()).Where(id => id > 0).Distinct().ToList();
+        // A plan pick only means anything beside a product the code is limited to, and only while that plan
+        // is still on that product: plan numbers are positional, so one left over from a deleted plan would
+        // silently come to mean its neighbour. One pick per product — the narrowing is to a single plan.
+        input.PlanPicks = (input.PlanPicks ?? new())
+            .Where(p => p.PlanId > 0 && input.ProductIds.Contains(p.ProductId))
+            .GroupBy(p => p.ProductId)
+            .Select(g => g.First())
+            .Where(p => _store.GetProduct(p.ProductId)?.Plans.Any(pl => pl.Id == p.PlanId) == true)
+            .ToList();
     }
 }
