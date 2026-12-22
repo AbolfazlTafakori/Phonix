@@ -381,9 +381,10 @@ public interface IDataStore
     KycRequest? SetKycStatus(int id, KycStatus status, string? note);
     // A staff decision (panel or bot): applied only while the request is still Pending — see Decision.
     Decision<KycRequest> DecideKyc(int id, KycStatus status, string? note, string via, string? by);
-    // Undoes an approval already applied (the panel's "لغو تأیید"): only an Approved request, and it takes
-    // the user back off level 2 — see RevokeKyc.
-    Decision<KycRequest> RevokeKyc(int id, string? note, string via, string? by);
+    // Corrects a decision already applied, either way round (the panel's "لغو تأیید" and its "تأیید" on a
+    // rejected request): only a request that is already decided, and un-approving takes the user back off
+    // level 2 — see OverrideKyc.
+    Decision<KycRequest> OverrideKyc(int id, KycStatus status, string? note, string via, string? by);
     // Deletes the record so the user can submit level 2 afresh; drops the tier when the record was approved.
     bool DeleteKyc(int id);
     void SetKycTelegramMessage(int id, long chatId, int messageId);

@@ -115,19 +115,30 @@ public class KycController : ControllerBase
     [HttpPost("{id:int}/reject")]
     public ActionResult<KycRequest> Reject(int id, KycActionInput? input) => Decide(id, KycStatus.Rejected, input?.Note);
 
-    // Undoes an approval. Approve/Reject above touch a Pending request only — correctly, so the panel and the
-    // bot can never both decide one — which left an identity approved in error with no way back from this
-    // page. This is the deliberate second step, not a re-decision: it refuses anything but an Approved
-    // request and takes the user back off level 2.
+    // Undoes an approval, and the "تأیید" the panel offers on a rejected request. Approve/Reject above touch
+    // a Pending request only — correctly, so the panel and the bot can never both decide one — which left an
+    // identity decided in error with no way back from this page, under a button that only ever returned a
+    // conflict. These two are the deliberate correction, refused on anything not already decided.
     [Authorize(Roles = AuthExtensions.StaffRoles)]
     [AdminPermission("kyc")]
     [HttpPost("{id:int}/revoke")]
     public ActionResult<KycRequest> Revoke(int id, KycActionInput? input)
     {
         var note = string.IsNullOrWhiteSpace(input?.Note) ? "تأیید احراز هویت پس از بررسی مجدد لغو شد." : input!.Note!.Trim();
-        var decision = _store.RevokeKyc(id, note, DecisionVia.Site, User.Identity?.Name);
+        return Override(id, KycStatus.Rejected, note, "فقط یک درخواست تأییدشده را می‌توان لغو کرد.");
+    }
+
+    [Authorize(Roles = AuthExtensions.StaffRoles)]
+    [AdminPermission("kyc")]
+    [HttpPost("{id:int}/reapprove")]
+    public ActionResult<KycRequest> Reapprove(int id)
+        => Override(id, KycStatus.Approved, null, "فقط یک درخواست ردشده را می‌توان دوباره تأیید کرد.");
+
+    private ActionResult<KycRequest> Override(int id, KycStatus status, string? note, string refusal)
+    {
+        var decision = _store.OverrideKyc(id, status, note, DecisionVia.Site, User.Identity?.Name);
         if (decision.Item is not { } kyc) return NotFound();
-        if (!decision.Applied) return Conflict("فقط یک درخواست تأییدشده را می‌توان لغو کرد.");
+        if (!decision.Applied) return Conflict(refusal);
         _ = _mailer.KycDecidedAsync(kyc);
         _ = _bot.ShowKycDecisionAsync(kyc);
         return kyc;

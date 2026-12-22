@@ -51,11 +51,13 @@ export default function AdminKycPage() {
     setItems(await api.kyc.list().catch(() => items));
   }
 
+  // A rejected request is no longer Pending, so the plain approve call is refused on it — the panel kept
+  // offering a button that could only ever error. Correcting a rejection goes through reapprove instead.
   async function approve(k: KycRequest) {
     setBusy(k.id);
     setActionError("");
     try {
-      const updated = await api.kyc.approve(k.id);
+      const updated = k.status === "Rejected" ? await api.kyc.reapprove(k.id) : await api.kyc.approve(k.id);
       setItems((p) => p.map((x) => (x.id === k.id ? updated : x)));
     } catch (e) {
       await refused(e);

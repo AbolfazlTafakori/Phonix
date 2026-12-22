@@ -8,7 +8,7 @@ namespace Phonix.Api.Tests;
 // Undoing a level-2 identity that was already approved. DecideKyc only ever applies to a Pending request —
 // so the panel and the receipt bot can never both settle one — which left an approval made in error with
 // nothing to reverse it. Seed ref: user 6 = negar (level 0, no cards).
-public class KycRevokeTests
+public class KycOverrideTests
 {
     private static KycRequest Approved(IDataStore store, int userId)
     {
@@ -25,7 +25,7 @@ public class KycRevokeTests
         var store = TestStore.Create();
         var kyc = Approved(store, 6);
 
-        var revoked = store.RevokeKyc(kyc.Id, "مدرک با کد ملی هم‌خوانی نداشت", DecisionVia.Site, "owner");
+        var revoked = store.OverrideKyc(kyc.Id, KycStatus.Rejected, "مدرک با کد ملی هم‌خوانی نداشت", DecisionVia.Site, "owner");
 
         Assert.True(revoked.Applied);
         Assert.Equal(KycStatus.Rejected, revoked.Item!.Status);
@@ -43,23 +43,52 @@ public class KycRevokeTests
         store.SetCardStatus(card.Id, BankCardStatus.Approved, null);
         var kyc = Approved(store, 6);
 
-        store.RevokeKyc(kyc.Id, null, DecisionVia.Site, "owner");
+        store.OverrideKyc(kyc.Id, KycStatus.Rejected, null, DecisionVia.Site, "owner");
 
         Assert.Equal(1, store.GetUser(6)!.VerificationLevel);
     }
 
     [Fact]
-    public void Only_an_approved_request_can_be_revoked()
+    public void Only_a_decided_request_can_be_corrected()
     {
         var store = TestStore.Create();
         var kyc = Approved(store, 6);
-        Assert.True(store.RevokeKyc(kyc.Id, null, DecisionVia.Site, "owner").Applied);
+        Assert.True(store.OverrideKyc(kyc.Id, KycStatus.Rejected, null, DecisionVia.Site, "owner").Applied);
 
         // Second attempt: already rejected, so nothing is applied and the user is not dropped twice.
-        var again = store.RevokeKyc(kyc.Id, null, DecisionVia.Site, "owner");
+        var again = store.OverrideKyc(kyc.Id, KycStatus.Rejected, null, DecisionVia.Site, "owner");
         Assert.False(again.Applied);
         Assert.NotNull(again.Item);
-        Assert.False(store.RevokeKyc(99999, null, DecisionVia.Site, "owner").Applied);
+        Assert.False(store.OverrideKyc(99999, KycStatus.Rejected, null, DecisionVia.Site, "owner").Applied);
+    }
+
+    [Fact]
+    public void A_rejection_made_in_error_can_be_approved_again()
+    {
+        var store = TestStore.Create();
+        var kyc = Approved(store, 6);
+        store.OverrideKyc(kyc.Id, KycStatus.Rejected, "اشتباهی رد شد", DecisionVia.Site, "owner");
+
+        var again = store.OverrideKyc(kyc.Id, KycStatus.Approved, null, DecisionVia.Site, "owner");
+
+        Assert.True(again.Applied);
+        Assert.Equal(KycStatus.Approved, store.GetKycForUser(6)!.Status);
+        Assert.Null(store.GetKycForUser(6)!.RejectionReason);   // the old reason must not stay on an approved one
+        var user = store.GetUser(6)!;
+        Assert.Equal(2, user.VerificationLevel);
+        Assert.True(user.Verified);
+    }
+
+    [Fact]
+    public void A_pending_request_is_never_corrected_here()
+    {
+        var store = TestStore.Create();
+        var kyc = store.SubmitKyc(new KycRequest { UserId = 6, FullName = "نگار", NationalId = "0012345678" });
+
+        // Still awaiting its first decision: that belongs to DecideKyc, which the bot shares — overriding it
+        // here would reopen exactly the double-decision race that guard exists for.
+        Assert.False(store.OverrideKyc(kyc.Id, KycStatus.Approved, null, DecisionVia.Site, "owner").Applied);
+        Assert.Equal(KycStatus.Pending, store.GetKycForUser(6)!.Status);
     }
 
     [Fact]

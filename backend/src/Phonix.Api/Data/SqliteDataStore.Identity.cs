@@ -180,22 +180,26 @@ public sealed partial class SqliteDataStore
             return new Decision<KycRequest>(req, true);
         });
 
-    // Reverses an approval that has already been applied. DecideKyc deliberately refuses anything but a
-    // Pending request, so an identity approved by mistake — in the panel or with one tap in the receipt bot —
-    // had no way back from the KYC page at all; the only route was dropping the tier from the users drawer,
-    // which an operator reviewing documents never sees.
-    public Decision<KycRequest> RevokeKyc(int id, string? note, string via, string? by) =>
+    // Corrects a decision that has already been applied, in either direction: an identity approved by
+    // mistake, or one rejected by mistake. DecideKyc deliberately refuses anything but a Pending request, so
+    // the panel and the receipt bot can never both settle the same review — but that also left every decided
+    // request frozen, and the panel kept showing buttons the server would only answer with a conflict. This
+    // is the deliberate second step: it applies ONLY to a request that is already decided, so the race
+    // DecideKyc guards is untouched.
+    public Decision<KycRequest> OverrideKyc(int id, KycStatus status, string? note, string via, string? by) =>
         WriteTx((conn, tx) =>
         {
             var kj = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Kyc WHERE Id=@id", new { id }, tx);
             if (kj is null) return new Decision<KycRequest>(null, false);
             var req = Deserialize<KycRequest>(kj)!;
-            if (req.Status != KycStatus.Approved) return new Decision<KycRequest>(req, false);
+            // Nothing to correct: still awaiting a first decision, or already in the state being asked for.
+            if (req.Status == KycStatus.Pending || req.Status == status) return new Decision<KycRequest>(req, false);
             req.DecidedVia = via;
             req.DecidedBy = string.IsNullOrWhiteSpace(by) ? null : by.Trim();
             req.DecidedAtUtc = DateTime.UtcNow;
-            ApplyKycStatus(conn, tx, req, KycStatus.Rejected, note);
-            DropLevelTwo(conn, tx, req.UserId);
+            // Approving raises the user to level 2 inside ApplyKycStatus; only the way down needs undoing here.
+            ApplyKycStatus(conn, tx, req, status, note);
+            if (status != KycStatus.Approved) DropLevelTwo(conn, tx, req.UserId);
             return new Decision<KycRequest>(req, true);
         });
 
