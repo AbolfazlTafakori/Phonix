@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import { usePoll } from "@/lib/usePoll";
 import type { Order, OrderStatus } from "@/lib/types";
@@ -10,14 +10,39 @@ import { Card, PageHeader, Spinner, StatusBadge, inputCls } from "@/components/a
 import { Pagination, usePaged } from "@/components/admin/Pagination";
 import OrderHistory from "@/components/admin/OrderHistory";
 
+
 type Filter = "all" | OrderStatus;
 
 // Read-only overview: which stage every order is in (approved, rejected, preparing, delivered…) plus the
 // full change history. Distinct from the receipt-approval and fulfillment sections, which act on orders;
 // this one only reports their state for any team that needs the bird's-eye view.
 export default function OrderStatusPage() {
+  // Who may delete is the server's call; the panel asks it rather than trusting the cached login, so a
+  // button that would only ever be refused is never drawn.
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => {
+    api.account.me().then((me) => setIsOwner(me.isOwner)).catch(() => setIsOwner(false));
+  }, []);
   const [orders, setOrders] = useState<Order[]>([]);
   const [error, setError] = useState("");
+  // Deleting an order erases a sale, so the panel offers it to the owner alone — the server refuses anyone
+  // else regardless. Cancelling is what undoes a sale; this is the cleanup for a record that should not be
+  // on the books at all.
+  const [removing, setRemoving] = useState<number | null>(null);
+
+  async function removeOrder(o: Order) {
+    if (!confirm(`سفارش ${o.code} برای همیشه حذف شود؟ این کار برگشت‌پذیر نیست. جایگاه‌ها و موجودی‌ای که این سفارش گرفته آزاد می‌شود.`)) return;
+    setRemoving(o.id);
+    setError("");
+    try {
+      await api.orders.remove(o.id);
+      setOrders((prev) => prev.filter((x) => x.id !== o.id));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "حذف سفارش ناموفق بود.");
+    } finally {
+      setRemoving(null);
+    }
+  }
   const [filter, setFilter] = useState<Filter>("all");
   const [term, setTerm] = useState("");
 
@@ -106,6 +131,15 @@ export default function OrderStatusPage() {
                 <div className="flex items-center gap-3">
                   {o.deliveredAt && <span className="text-xs text-white/40">تحویل {o.deliveredAt}</span>}
                   <StatusBadge status={orderStatusLabel[o.status]} />
+                  {isOwner && (
+                    <button
+                      onClick={() => removeOrder(o)}
+                      disabled={removing === o.id}
+                      className="rounded-lg border border-white/10 px-3 py-1 text-xs font-bold text-white/50 transition hover:border-rose-500/50 hover:text-rose-400 disabled:opacity-50"
+                    >
+                      {removing === o.id ? "..." : "حذف"}
+                    </button>
+                  )}
                 </div>
               </div>
 

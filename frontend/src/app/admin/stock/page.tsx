@@ -162,6 +162,11 @@ export default function AdminStockPage() {
   const [accRevealed, setAccRevealed] = useState<Record<number, string>>({});
   // Which account accordions are expanded, and the waiting-for-inventory report for this product.
   const [accExpanded, setAccExpanded] = useState<Record<number, boolean>>({});
+  // Seats picked to be taken back, per account, plus the reason their holders will be given. Freeing a seat
+  // costs a customer something they paid for, so it is a deliberate selection with a reason — not the
+  // one-tap cycle the other seat actions use.
+  const [freeSel, setFreeSel] = useState<Record<number, number[]>>({});
+  const [freeReason, setFreeReason] = useState("");
   const [waiting, setWaiting] = useState<StockWaitingOrder[]>([]);
   const emptyForm = { username: "", password: "", plan: "", planType: "", capacity: "10", months: "1" };
   const [form, setForm] = useState(emptyForm);
@@ -203,6 +208,26 @@ export default function AdminStockPage() {
     } finally {
       setServiceBusy(false);
     }
+  }
+
+  function toggleFreeSeat(accountId: number, slotId: number) {
+    setFreeSel((prev) => {
+      const current = prev[accountId] ?? [];
+      const next = current.includes(slotId) ? current.filter((x) => x !== slotId) : [...current, slotId];
+      return { ...prev, [accountId]: next };
+    });
+  }
+
+  async function freeSeats(accountId: number) {
+    const ids = freeSel[accountId] ?? [];
+    const reason = freeReason.trim();
+    if (ids.length === 0 || !reason) return;
+    if (!confirm(`${ids.length} جایگاه آزاد می‌شود و دارندگانشان با همین دلیل مطلع می‌شوند. ادامه؟`)) return;
+    await accAct(async () => {
+      await api.stock.freeSlots(accountId, ids, reason);
+      setFreeSel((prev) => ({ ...prev, [accountId]: [] }));
+      setFreeReason("");
+    });
   }
 
   async function accAct(fn: () => Promise<unknown>) {
@@ -613,11 +638,25 @@ export default function AdminStockPage() {
                             {a.slots.map((s) => {
                               const held = s.status === "Reserved" || s.status === "Delivered";
                               const actionable = s.status !== "Delivered";
+                              const picked = (freeSel[a.id] ?? []).includes(s.id);
                               return (
                                 <div
                                   key={s.id}
                                   className="flex items-center gap-2 rounded-lg bg-white/[0.02] px-2.5 py-1.5 text-[11px]"
                                 >
+                                  {/* A held seat can be taken back — an expired subscription, an account reclaimed. */}
+                                  {held ? (
+                                    <input
+                                      type="checkbox"
+                                      checked={picked}
+                                      disabled={accBusy}
+                                      onChange={() => toggleFreeSeat(a.id, s.id)}
+                                      className="h-3.5 w-3.5 shrink-0 accent-[#e60053]"
+                                      title="انتخاب برای آزادسازی"
+                                    />
+                                  ) : (
+                                    <span className="w-3.5 shrink-0" />
+                                  )}
                                   <span dir="ltr" className="w-10 font-mono font-bold text-white/80">{s.label}</span>
                                   <span className={`rounded px-1.5 py-0.5 font-bold ${statusMeta[s.status].cls}`}>{statusMeta[s.status].label}</span>
                                   {held && (
@@ -644,6 +683,36 @@ export default function AdminStockPage() {
                               );
                             })}
                           </div>
+
+                          {(freeSel[a.id]?.length ?? 0) > 0 && (
+                            <div className="mt-3 space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-2.5">
+                              <p className="text-[11px] text-amber-200">
+                                {toFa(freeSel[a.id].length)} جایگاه انتخاب شده. با آزادسازی، ظرفیت دوباره قابل فروش می‌شود و دارندگان فعلی با دلیل زیر مطلع می‌شوند.
+                              </p>
+                              <input
+                                value={freeReason}
+                                onChange={(e) => setFreeReason(e.target.value)}
+                                placeholder="دلیل — مثلاً: پایان مدت اشتراک"
+                                className="h-9 w-full rounded-lg border border-white/10 bg-[#0d0d15] px-3 text-[12px] text-white outline-none focus:border-[#3a64f2]"
+                              />
+                              <div className="flex gap-2">
+                                <button
+                                  disabled={accBusy || !freeReason.trim()}
+                                  onClick={() => freeSeats(a.id)}
+                                  className="rounded-lg bg-amber-500/20 px-3 py-1.5 text-[11px] font-bold text-amber-200 transition hover:bg-amber-500/30 disabled:opacity-50"
+                                >
+                                  آزادسازی جایگاه‌های انتخاب‌شده
+                                </button>
+                                <button
+                                  disabled={accBusy}
+                                  onClick={() => setFreeSel((prev) => ({ ...prev, [a.id]: [] }))}
+                                  className="rounded-lg border border-white/10 px-3 py-1.5 text-[11px] font-bold text-white/60 transition hover:bg-white/5"
+                                >
+                                  انصراف
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

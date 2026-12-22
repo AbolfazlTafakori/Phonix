@@ -15,6 +15,8 @@ public record AddStockAccountInput(int ProductId, string Username, string Passwo
 // round-trip the live secret.
 public record UpdateStockAccountInput(string Username, string? Password, string Plan, string PlanType, int Capacity, int Months);
 public record SlotFulfillmentInput(int ProductId, bool Enabled);
+// Seats to take back from the customers holding them, and the reason those customers are given for it.
+public record FreeSlotsInput(List<int> SlotIds, string Reason);
 public record ServiceNameInput(int ProductId, string ServiceName);
 // The plan types a product offers, so the account form can bind an account to one of them.
 public record StockPlanTypeDto(string Type);
@@ -77,10 +79,12 @@ public class StockController : ControllerBase
 
     private readonly IDataStore _store;
     private readonly IStockFulfillmentService _fulfillment;
-    public StockController(IDataStore store, IStockFulfillmentService fulfillment)
+    private readonly IUserMailer _mailer;
+    public StockController(IDataStore store, IStockFulfillmentService fulfillment, IUserMailer mailer)
     {
         _store = store;
         _fulfillment = fulfillment;
+        _mailer = mailer;
     }
 
     // Per-product pool counters for the overview table. Every product appears (not just pooled ones) so the
@@ -342,6 +346,33 @@ public class StockController : ControllerBase
     [HttpPost("accounts/{id:int}/slots/{slotId:int}/release")]
     public IActionResult ReleaseSlot(int id, int slotId) =>
         _store.SetStockSlotStatus(id, slotId, StockItemStatus.Available) ? Ok() : BadRequest("این جایگاه رزرو نیست.");
+
+    // Frees seats that were already handed over, so a finished subscription's capacity can be sold again.
+    // Separate from the three actions above on purpose: those cycle a seat through transitions that cost
+    // nobody anything, while this one takes something away from a customer — so it carries a reason, it says
+    // who did it, and every customer it touches is told, in the bell and by e-mail.
+    [HttpPost("accounts/{id:int}/slots/free")]
+    public ActionResult<object> FreeSlots(int id, FreeSlotsInput input)
+    {
+        var reason = (input?.Reason ?? "").Trim();
+        if (reason.Length == 0) return BadRequest("دلیل آزادسازی را بنویسید؛ همین متن برای کاربر فرستاده می‌شود.");
+        if (input!.SlotIds is not { Count: > 0 }) return BadRequest("هیچ جایگاهی انتخاب نشده است.");
+        if (_store.GetStockAccount(id) is null) return NotFound("اکانت یافت نشد.");
+
+        var freed = _store.FreeDeliveredSlots(id, input.SlotIds, reason, User.Identity?.Name);
+        foreach (var group in freed)
+        {
+            var seats = string.Join("، ", group.Labels);
+            // A unit that still holds seats elsewhere has not ended — saying so would be untrue to the buyer.
+            var title = group.Ended ? "اشتراک شما به پایان رسید" : "بخشی از جایگاه‌های شما آزاد شد";
+            var body = group.Ended
+                ? $"اشتراک «{group.ProductName}» در سفارش {group.OrderCode} به پایان رسید.\nدلیل: {reason}"
+                : $"جایگاه‌های {seats} از «{group.ProductName}» در سفارش {group.OrderCode} آزاد شد.\nدلیل: {reason}";
+            _store.AddNotification(group.UserId, title, body, "/account/orders");
+            _ = _mailer.StaffMessageAsync(group.UserId, title, body, "/account/orders");
+        }
+        return Ok(new { freed = freed.Sum(f => f.Labels.Count), customers = freed.Count });
+    }
 
     private (StockAccount Account, List<StockSlot> Slots)? FindSlotReservation(int productId, int orderId, int unitId)
     {

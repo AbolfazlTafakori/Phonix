@@ -246,6 +246,72 @@ SELECT last_insert_rowid();",
             slot.DeliveredAtUtc = DateTime.UtcNow;
         }));
 
+    // Takes seats back from the customer who holds them and puts them up for sale again. Every other path
+    // out of Delivered is deliberately closed (see StockRules.SlotTransitionAllowed) because a seat handed
+    // over is not something to free by accident or by tapping through a cycle of statuses — but a shared
+    // subscription outlives its buyers, and until now the only way to reuse a finished one was to leave the
+    // capacity dead or delete the whole account. The reason travels with it: the unit keeps it, and the
+    // caller has what it needs to tell the customer.
+    public IReadOnlyList<FreedSeats> FreeDeliveredSlots(int accountId, IReadOnlyList<int> slotIds, string reason, string? by) =>
+        WriteTx<IReadOnlyList<FreedSeats>>((conn, tx) =>
+        {
+            var json = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM StockAccounts WHERE Id = @accountId", new { accountId }, tx);
+            if (json is null) return Array.Empty<FreedSeats>();
+            var acc = Deserialize<StockAccount>(json)!;
+
+            // (order, unit) → the seats of theirs being freed here.
+            var taken = new Dictionary<(int OrderId, int UnitId), List<string>>();
+            foreach (var slotId in slotIds.Distinct())
+            {
+                var slot = acc.Slots.FirstOrDefault(s => s.Id == slotId);
+                if (slot is null) continue;
+                if (slot.Status is not (StockItemStatus.Delivered or StockItemStatus.Reserved)) continue;
+                if (slot.OrderId is int oid && slot.UnitId is int uid)
+                {
+                    if (!taken.TryGetValue((oid, uid), out var labels)) taken[(oid, uid)] = labels = new List<string>();
+                    labels.Add(slot.Label);
+                }
+                slot.Status = StockItemStatus.Available;
+                slot.OrderId = null;
+                slot.UnitId = null;
+                slot.DeliveredAtUtc = null;
+            }
+            if (taken.Count == 0 && !acc.Slots.Any(s => slotIds.Contains(s.Id) && s.Status == StockItemStatus.Available))
+                return Array.Empty<FreedSeats>();
+            UpsertStockAccount(conn, tx, acc);
+
+            // A unit's seats can be spread over several accounts (multi-inventory fulfilment), so it is only
+            // over once nothing anywhere is still held for it — otherwise the customer keeps part of what
+            // they bought and must not be told their account ended.
+            var stillHeld = new HashSet<(int, int)>();
+            foreach (var otherJson in conn.Query<string>("SELECT DataJson FROM StockAccounts", transaction: tx).ToList())
+                foreach (var slot in Deserialize<StockAccount>(otherJson)!.Slots)
+                    if (slot.OrderId is int oid && slot.UnitId is int uid
+                        && slot.Status is StockItemStatus.Delivered or StockItemStatus.Reserved)
+                        stillHeld.Add((oid, uid));
+
+            var freed = new List<FreedSeats>();
+            var stamp = DateTime.UtcNow;
+            foreach (var ((orderId, unitId), labels) in taken)
+            {
+                var oj = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Orders WHERE Id = @orderId", new { orderId }, tx);
+                if (oj is null) continue;
+                var order = Deserialize<Order>(oj)!;
+                if (order.Units.FirstOrDefault(u => u.Id == unitId) is not { } unit) continue;
+                var ended = !stillHeld.Contains((orderId, unitId));
+                if (ended)
+                {
+                    unit.EndedAtUtc = stamp;
+                    unit.EndedReason = reason;
+                    unit.HandledBy = string.IsNullOrWhiteSpace(by) ? unit.HandledBy : by.Trim();
+                    UpsertOrder(conn, tx, order);
+                }
+                freed.Add(new FreedSeats(order.Id, order.Code, order.UserId, unitId, unit.Name,
+                    labels.OrderBy(l => l, StringComparer.Ordinal).ToList(), ended));
+            }
+            return freed;
+        });
+
     public bool ReleaseStockSlots(int orderId, int unitId) =>
         WriteTx((conn, tx) => UpdateReservedSlots(conn, tx, orderId, unitId, slot =>
         {

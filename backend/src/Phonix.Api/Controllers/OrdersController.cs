@@ -732,6 +732,20 @@ public class OrdersController : ControllerBase
         return result.Order!;
     }
 
+    // Removes the order from the books. Cancelling is what undoes a sale — it refunds, restocks and tells the
+    // customer why; this is the cleanup afterwards, for a record that should not be there at all. It is the
+    // owner's call alone, because it erases history (the sale, its units, its seat-info submissions) that
+    // every other role can only ever add to. Whatever stock the order still holds is handed back first — see
+    // DeleteOrder. An account provisioned on a V2Ray or WireGuard panel lives outside this database and is
+    // NOT removed with the order; take it off the panel there if it should go.
+    [OwnerOnly]
+    [HttpDelete("{id:int}")]
+    public IActionResult Delete(int id)
+    {
+        if (_store.GetOrder(id) is null) return NotFound();
+        return _store.DeleteOrder(id) ? NoContent() : NotFound();
+    }
+
     // The customer hears why their order was turned down — in the bell and by email, the reason in full. Until
     // now it only went into the order's internal history, so the buyer saw "cancelled" and nothing else.
     private void TellCustomerCancelled(Order? before, Order cancelled, string reason)

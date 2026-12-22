@@ -112,6 +112,10 @@ public interface IDataStore
     // whether the count was fully met; when it wasn't, the held seats stay Reserved for the waiting queue.
     SeatReservation ReserveSeatsAcrossAccounts(int productId, int months, string planType, int count, int orderId, int unitId);
     // Marks every slot reserved for this unit as Delivered / releases them back to Available.
+    // Takes delivered (or still-reserved) seats back from the customers holding them and puts them up for
+    // sale again, stamping each affected order unit with the reason — see FreeDeliveredSlots. Returns one
+    // entry per affected unit so the caller can tell those customers.
+    IReadOnlyList<FreedSeats> FreeDeliveredSlots(int accountId, IReadOnlyList<int> slotIds, string reason, string? by);
     bool MarkStockSlotsDelivered(int orderId, int unitId);
     bool ReleaseStockSlots(int orderId, int unitId);
     // Rewrites an already-delivered unit's content (and the order's aggregate) — used to re-apply the current
@@ -427,6 +431,9 @@ public interface IDataStore
     // applyPenalty: false for a cancellation the customer didn't choose (staff rejecting a receipt/order).
     // onlyIfAwaitingPayment: refuse unless the order is still waiting for its payment decision — the receipts
     // page and a customer's own cancel, which must never undo a payment already approved (here or in Telegram).
+    // Deletes an order and hands back whatever it still holds — the owner's cleanup after a cancellation,
+    // not a substitute for one. See DeleteOrder.
+    bool DeleteOrder(int id);
     OrderActionResult CancelOrder(int id, string? changedBy = null, string? reason = null, bool applyPenalty = true,
         bool onlyIfAwaitingPayment = false);
     // The orders page's «تأیید رسید»: only for an order still waiting for its payment decision; approves its

@@ -354,6 +354,13 @@ export const api = {
       request<void>(`/stock/accounts/${id}${force ? "?force=true" : ""}`, { method: "DELETE" }),
     slotAction: (accountId: number, slotId: number, action: "disable" | "enable" | "release") =>
       request<void>(`/stock/accounts/${accountId}/slots/${slotId}/${action}`, { method: "POST" }),
+    // Takes seats back from the customers holding them (a finished subscription) and puts them up for sale
+    // again. The reason is required: it is what those customers are told.
+    freeSlots: (accountId: number, slotIds: number[], reason: string) =>
+      request<{ freed: number; customers: number }>(`/stock/accounts/${accountId}/slots/free`, {
+        method: "POST",
+        body: json({ slotIds, reason }),
+      }),
     slotFulfillment: (productId: number, enabled: boolean) =>
       request<void>("/stock/slot-fulfillment", { method: "POST", body: json({ productId, enabled }) }),
   },
@@ -640,6 +647,9 @@ export const api = {
     reject: (id: number, reason?: string) => request<Order>(`/orders/${id}/reject`, { method: "POST", body: json({ reason: reason ?? null }) }),
     complete: (id: number) => request<Order>(`/orders/${id}/complete`, { method: "POST" }),
     cancel: (id: number) => request<Order>(`/orders/${id}/cancel`, { method: "POST" }),
+    // Owner only: removes the order from the books after it has been dealt with. Cancelling is what undoes a
+    // sale; this erases the record, and hands back any stock the order still holds.
+    remove: (id: number) => request<void>(`/orders/${id}`, { method: "DELETE" }),
     deliver: (id: number, body: { content: string; email: boolean; emailSubject?: string; emailBody?: string }) =>
       request<Order>(`/orders/${id}/deliver`, { method: "POST", body: json(body) }),
     saveUnitDraft: (id: number, unitId: number, body: { content: string }) =>

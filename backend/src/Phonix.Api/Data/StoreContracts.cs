@@ -86,3 +86,9 @@ public sealed record AdminBadgeCounts(
         _ => 0,
     };
 }
+
+// What one order unit lost when staff freed its seats, so the caller can tell that customer why. One entry
+// per affected unit, however many of its seats were on the account being freed. Ended says the unit holds no
+// seat anywhere any more — a unit split across accounts is only over once its last seat is gone.
+public sealed record FreedSeats(int OrderId, string OrderCode, int UserId, int UnitId, string ProductName,
+    IReadOnlyList<string> Labels, bool Ended);

@@ -90,6 +90,12 @@ public class OrderUnit
     public long? TelegramChatId { get; set; }
     public int? TelegramMessageId { get; set; }
 
+    // Set when staff took this unit's seats back into the pool — an expired subscription, or an account
+    // reclaimed for any other reason. The unit stays in the customer's order history with the reason they
+    // were given; what changes is that its seats are sellable again. Null for a unit that still holds its own.
+    public DateTime? EndedAtUtc { get; set; }
+    public string? EndedReason { get; set; }
+
     // ── V2Ray provisioning ──────────────────────────────────────────────────────────────────────────────
     // Set when this unit was served by creating an account on a V2Ray panel instead of pulling one from the
     // stock pool. The panel is the source of truth for live usage; these are the handles needed to find the

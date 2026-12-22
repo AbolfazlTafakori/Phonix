@@ -519,6 +519,59 @@ SELECT last_insert_rowid();",
         return value.ToString("D16", CultureInfo.InvariantCulture);
     }
 
+    // Removes an order outright. This is NOT the ordinary way out of a sale — cancelling is, and it refunds,
+    // restocks and tells the customer why. Delete is the cleanup afterwards, for a record that should not be
+    // on the books at all, which is why the endpoint is the owner's alone.
+    //
+    // Whatever the order still holds is handed back first, so deleting it can never strand stock bound to an
+    // order nothing points at any more. The two pools part ways here, and deliberately: a seat on a shared
+    // account is reusable once its holder is off it, while a one-off credential that was already handed over
+    // cannot be un-handed, so that one leaves rotation instead of going back up for sale.
+    public bool DeleteOrder(int id) =>
+        WriteTx((conn, tx) =>
+        {
+            var oj = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Orders WHERE Id = @id", new { id }, tx);
+            if (oj is null) return false;
+
+            foreach (var accJson in conn.Query<string>("SELECT DataJson FROM StockAccounts", transaction: tx).ToList())
+            {
+                var acc = Deserialize<StockAccount>(accJson)!;
+                var mine = acc.Slots.Where(s => s.OrderId == id).ToList();
+                if (mine.Count == 0) continue;
+                foreach (var slot in mine)
+                {
+                    slot.Status = StockItemStatus.Available;
+                    slot.OrderId = null; slot.UnitId = null; slot.DeliveredAtUtc = null;
+                }
+                UpsertStockAccount(conn, tx, acc);
+            }
+
+            foreach (var row in conn.Query("SELECT Id, DataJson FROM StockItems", transaction: tx).ToList())
+            {
+                var item = Deserialize<StockItem>((string)row.DataJson)!;
+                if (item.OrderId != id) continue;
+                var wasDelivered = item.Status == StockItemStatus.Delivered;
+                item.Status = wasDelivered ? StockItemStatus.Disabled : StockItemStatus.Available;
+                if (wasDelivered) item.Note = "سفارش حذف شد — این اکانت قبلاً تحویل شده بود.";
+                item.OrderId = null; item.UnitId = null;
+                var itemJson = Serialize(item);
+                conn.Execute("UPDATE StockItems SET Status=@s, DataJson=@d WHERE Id=@id",
+                    new { s = (int)item.Status, d = itemJson, id = item.Id }, tx);
+                AppendOutbox(conn, tx, "StockItems", item.Id, SyncOp.Upsert, itemJson);
+            }
+
+            // Seat-info submissions address their order by id; left behind they would point at nothing.
+            foreach (var subId in conn.Query<long>("SELECT Id FROM SeatSubmissions WHERE OrderId = @id", new { id }, tx).ToList())
+            {
+                conn.Execute("DELETE FROM SeatSubmissions WHERE Id = @subId", new { subId }, tx);
+                AppendOutbox(conn, tx, "SeatSubmissions", subId, SyncOp.Delete, null);
+            }
+
+            conn.Execute("DELETE FROM Orders WHERE Id = @id", new { id }, tx);
+            AppendOutbox(conn, tx, "Orders", id, SyncOp.Delete, null);
+            return true;
+        });
+
     private void UpsertOrder(SqliteConnection conn, SqliteTransaction tx, Order o)
     {
         var json = Serialize(o);
