@@ -5,64 +5,66 @@ import { getAdvancedSettings } from "@/lib/content";
 import { SITE_URL, absoluteUrl, jsonLdScript } from "@/lib/seo";
 import LiveChat from "@/components/LiveChat";
 import TelegramMiniApp from "@/components/TelegramMiniApp";
-import {
-  Vazirmatn,
-  Bigshot_One,
-  Archivo,
-  Timmana,
-  Unna,
-  Walter_Turncoat,
-  Almarai,
-  Space_Grotesk,
-} from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const vazirmatn = Vazirmatn({
+// Served from this repository, not fetched from Google while the page builds — see src/fonts/README.md.
+// next/font/google downloads every family at build time, so a build broke outright wherever
+// fonts.googleapis.com was unreachable: CI, the Docker image, and the production server alike.
+// The variable families carry their whole weight axis in one file, which is why a range is declared.
+const vazirmatn = localFont({
   variable: "--font-vazir",
-  subsets: ["arabic", "latin"],
-  weight: ["400", "500", "600", "700", "800"],
+  display: "swap",
+  src: [{ path: "../fonts/vazirmatn-var.woff2", weight: "100 900", style: "normal" }],
 });
 
-const bigshot = Bigshot_One({
+const bigshot = localFont({
   variable: "--font-bigshot",
-  subsets: ["latin"],
-  weight: "400",
+  display: "swap",
+  src: [{ path: "../fonts/bigshot-one-400.woff2", weight: "400", style: "normal" }],
 });
 
-const archivo = Archivo({
+const archivo = localFont({
   variable: "--font-archivo",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  src: [{ path: "../fonts/archivo-var.woff2", weight: "100 900", style: "normal" }],
 });
 
-const timmana = Timmana({
+const timmana = localFont({
   variable: "--font-timmana",
-  subsets: ["latin"],
-  weight: "400",
+  display: "swap",
+  src: [{ path: "../fonts/timmana-400.woff2", weight: "400", style: "normal" }],
 });
 
-const unna = Unna({
+const unna = localFont({
   variable: "--font-unna",
-  subsets: ["latin"],
-  weight: ["400", "700"],
+  display: "swap",
+  src: [
+    { path: "../fonts/unna-400.woff2", weight: "400", style: "normal" },
+    { path: "../fonts/unna-700.woff2", weight: "700", style: "normal" },
+  ],
 });
 
-const turncoat = Walter_Turncoat({
+const turncoat = localFont({
   variable: "--font-turncoat",
-  subsets: ["latin"],
-  weight: "400",
+  display: "swap",
+  src: [{ path: "../fonts/walter-turncoat-400.woff2", weight: "400", style: "normal" }],
 });
 
-const almarai = Almarai({
+const almarai = localFont({
   variable: "--font-almarai",
-  subsets: ["arabic"],
-  weight: ["400", "700", "800"],
+  display: "swap",
+  src: [
+    { path: "../fonts/almarai-400.woff2", weight: "400", style: "normal" },
+    { path: "../fonts/almarai-700.woff2", weight: "700", style: "normal" },
+    { path: "../fonts/almarai-800.woff2", weight: "800", style: "normal" },
+  ],
 });
 
-const display = Space_Grotesk({
+const display = localFont({
   variable: "--font-display",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  display: "swap",
+  src: [{ path: "../fonts/space-grotesk-var.woff2", weight: "300 700", style: "normal" }],
 });
 
 export const viewport: Viewport = {
