@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import type { Ticket, TicketStatus } from "@/lib/types";
+import type { Ticket, TicketStatus, User } from "@/lib/types";
 import { formatNumber } from "@/lib/format";
 import { ticketStatusLabel } from "@/lib/labels";
 import { Card, PageHeader, Spinner, StatusBadge, inputCls } from "@/components/admin/ui";
@@ -224,7 +224,14 @@ export default function AdminTicketsPage() {
 }
 
 function NewTicketForm({ onCreated, onCancel }: { onCreated: (t: Ticket) => void; onCancel: () => void }) {
-  const [username, setUsername] = useState("");
+  // The recipient is searched and then picked, rather than typed and matched exactly. An exact username was
+  // the only thing accepted here before, which is also the one field the user search did not look at — so
+  // every attempt ended in "no such user". Picking from the results also means a ticket meant for one
+  // customer can no longer land on another who happens to share a handle.
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<User[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [picked, setPicked] = useState<User | null>(null);
   const [subject, setSubject] = useState("");
   const [department, setDepartment] = useState("فنی");
   const [body, setBody] = useState("");
@@ -232,22 +239,35 @@ function NewTicketForm({ onCreated, onCancel }: { onCreated: (t: Ticket) => void
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // Searches by anything the panel shows: username, name, customer code, e-mail or phone.
+  useEffect(() => {
+    const term = query.trim();
+    if (picked || term.length < 2) { setResults([]); setSearching(false); return; }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const list = await api.users.list({ search: term });
+        if (!cancelled) setResults(list.slice(0, 8));
+      } catch {
+        if (!cancelled) setResults([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [query, picked]);
+
   async function submit() {
     setError("");
-    if (!username.trim() || !subject.trim() || !body.trim()) {
-      setError("نام کاربری، موضوع و متن پیام الزامی است.");
+    if (!picked) { setError("ابتدا کاربر گیرنده را انتخاب کنید."); return; }
+    if (!subject.trim() || !body.trim()) {
+      setError("موضوع و متن پیام الزامی است.");
       return;
     }
     setBusy(true);
     try {
-      // resolve the username to a user id (exact, case-insensitive match) before opening the ticket.
-      const matches = await api.users.list({ search: username.trim() });
-      const user = matches.find((u) => u.username.toLowerCase() === username.trim().toLowerCase());
-      if (!user) {
-        setError("کاربری با این نام کاربری پیدا نشد.");
-        return;
-      }
-      const ticket = await api.tickets.createForUser({ userId: user.id, subject: subject.trim(), department, body: body.trim(), attachment: attachment || undefined });
+      const ticket = await api.tickets.createForUser({ userId: picked.id, subject: subject.trim(), department, body: body.trim(), attachment: attachment || undefined });
       onCreated(ticket);
     } catch (e) {
       setError(e instanceof Error ? e.message : "خطا در ایجاد تیکت");
@@ -263,10 +283,45 @@ function NewTicketForm({ onCreated, onCancel }: { onCreated: (t: Ticket) => void
         <button onClick={onCancel} className="text-sm text-white/50 hover:text-white">انصراف</button>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <label>
-          <span className="mb-2 block text-sm text-white/70">نام کاربری گیرنده</span>
-          <input value={username} onChange={(e) => setUsername(e.target.value)} dir="ltr" placeholder="username" className={`${inputCls} text-left`} />
-        </label>
+        <div>
+          <span className="mb-2 block text-sm text-white/70">کاربر گیرنده</span>
+          {picked ? (
+            <div className="flex h-11 items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3">
+              <span className="min-w-0 truncate text-sm text-white">
+                {picked.name || picked.username} <span className="text-white/45" dir="ltr">({picked.username} · {picked.code})</span>
+              </span>
+              <button onClick={() => { setPicked(null); setQuery(""); }} className="shrink-0 text-xs text-white/50 hover:text-white">تغییر</button>
+            </div>
+          ) : (
+            <>
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="نام کاربری، نام، کد کاربر، ایمیل یا موبایل"
+                className={inputCls}
+              />
+              {query.trim().length >= 2 && (
+                <div className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-white/10 bg-[#0d0d15]">
+                  {searching ? (
+                    <p className="px-3 py-3 text-xs text-white/40">در حال جست‌وجو…</p>
+                  ) : results.length === 0 ? (
+                    <p className="px-3 py-3 text-xs text-white/40">کاربری پیدا نشد.</p>
+                  ) : (
+                    results.map((u) => (
+                      <button
+                        key={u.id}
+                        onClick={() => setPicked(u)}
+                        className="block w-full px-3 py-2 text-right text-sm text-white/80 transition hover:bg-white/5"
+                      >
+                        {u.name || u.username} <span className="text-white/40" dir="ltr">({u.username} · {u.code})</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
         <label>
           <span className="mb-2 block text-sm text-white/70">دپارتمان</span>
           <select value={department} onChange={(e) => setDepartment(e.target.value)} className={inputCls}>
@@ -291,7 +346,7 @@ function NewTicketForm({ onCreated, onCancel }: { onCreated: (t: Ticket) => void
       {error && <p className="text-sm text-rose-400">{error}</p>}
       <button
         onClick={submit}
-        disabled={busy}
+        disabled={busy || !picked}
         className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#e60053] to-[#9c0038] text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-60 sm:w-auto sm:px-8"
       >
         {busy ? <Spinner /> : "ارسال تیکت به کاربر"}

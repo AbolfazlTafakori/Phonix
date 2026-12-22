@@ -90,8 +90,10 @@ LIMIT 1;", new { id = identifier });
     public IReadOnlyList<AppUser> GetUsers(string? search = null, UserRole? role = null, bool? blocked = null)
     {
         using var conn = OpenConnection();
-        // role/blocked are indexed-ish column filters pushed into SQL; the free-text search matches the JSON
-        // store's semantics (Name/Email/Phone/Code) and is applied after materializing the filtered set.
+        // role/blocked are indexed-ish column filters pushed into SQL; the free-text search is applied after
+        // materializing the filtered set. Username is searched along with Name/Email/Phone/Code — leaving it
+        // out meant the one handle the panel shows an operator everywhere, and the one the ticket composer
+        // asks them to type, was the one thing they could not look a customer up by.
         var sql = "SELECT DataJson FROM Users WHERE 1=1";
         if (role is not null) sql += " AND Role = @role";
         if (blocked is not null) sql += " AND Blocked = @blocked";
@@ -104,6 +106,7 @@ LIMIT 1;", new { id = identifier });
         {
             var term = search.Trim();
             users = users.Where(u =>
+                u.Username.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 u.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 u.Email.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 u.Phone.Contains(term, StringComparison.OrdinalIgnoreCase) ||
