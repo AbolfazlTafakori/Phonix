@@ -980,6 +980,8 @@ export type SiteContent = {
     socials: SocialLink[];
     copyright: string;
   };
+  // The notice shown above the device-info box on a customer's order. A blank url hides it.
+  seatInfoGuide: { text: string; linkText: string; url: string };
   blogAutoplaySeconds: number;
   testimonialsEnabled: boolean;
   testimonialsAutoplaySeconds: number;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { SeatSubmission } from "@/lib/types";
 
@@ -14,6 +14,25 @@ import type { SeatSubmission } from "@/lib/types";
 // opposite: staff cleared what was sent, so the form comes back empty and open, with the reason above it.
 
 const MAX_TEXT = 2000;
+
+// The guide notice is the same for every seat on the page, so it is fetched once per session and shared
+// rather than re-requested by each form that mounts.
+type Guide = { text: string; linkText: string; url: string };
+let guideCache: Guide | null = null;
+let guideRequest: Promise<Guide | null> | null = null;
+
+function loadGuide(): Promise<Guide | null> {
+  if (guideCache) return Promise.resolve(guideCache);
+  guideRequest ??= api.siteContent
+    .get()
+    .then((c) => {
+      guideCache = c.seatInfoGuide ?? null;
+      return guideCache;
+    })
+    // The form is useful without it; a failed fetch just means no notice this time.
+    .catch(() => null);
+  return guideRequest;
+}
 
 export default function SeatInfoForm({
   orderId,
@@ -39,6 +58,7 @@ export default function SeatInfoForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [guide, setGuide] = useState<Guide | null>(guideCache);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Filed details are frozen: only staff can unlock them (reopen or reject). `editable` is the server's verdict.
@@ -49,6 +69,12 @@ export default function SeatInfoForm({
   const history = submission?.history ?? [];
   // A seat with nothing sent yet, or with changes the customer hasn't saved.
   const dirty = !submission || text !== submission.text || pending !== null;
+
+  useEffect(() => {
+    let alive = true;
+    loadGuide().then((g) => { if (alive) setGuide(g); });
+    return () => { alive = false; };
+  }, []);
 
   function pick(file: File | undefined) {
     setError("");
@@ -109,6 +135,32 @@ export default function SeatInfoForm({
           )}
         </span>
       </div>
+
+      {/* The one thing a buyer must read before filling this in. Deliberately the loudest element in the
+          box, and the article is a link in its own right — underlined, with the words saying what it is —
+          so nobody reads "طبق مقاله‌ی زیر" and then looks for a link that isn't obviously there. */}
+      {guide?.url?.trim() && (
+        <div
+          className="rounded-xl p-3.5"
+          style={{ background: "rgba(230,0,83,0.08)", border: "1px solid rgba(230,0,83,0.35)" }}
+        >
+          <p className="text-[15px] font-black leading-7" style={{ color: "var(--ac-title)" }}>
+            {guide.text?.trim() || "مشخصات دستگاه خود را طبق مقاله‌ی زیر ثبت کنید"}
+          </p>
+          <a
+            href={guide.url.trim()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-2 inline-flex items-center gap-1.5 text-sm font-black underline decoration-2 underline-offset-4 transition hover:brightness-110"
+            style={{ color: "#e60053" }}
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 4h6v6" /><path d="M20 4 11 13" /><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+            </svg>
+            {guide.linkText?.trim() || "مقاله‌ی راهنمای ثبت مشخصات دستگاه"}
+          </a>
+        </div>
+      )}
 
       <p className="whitespace-pre-wrap text-[11px] leading-5" style={{ color: "var(--ac-muted)" }}>
         {hint?.trim()

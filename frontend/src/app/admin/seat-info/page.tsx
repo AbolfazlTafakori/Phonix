@@ -6,6 +6,7 @@ import type { SeatRow, SeatSubmission, SeatSubmissionEvent } from "@/lib/types";
 import { formatNumber } from "@/lib/format";
 import { Card, PageHeader, Spinner, Modal, Field, inputCls } from "@/components/admin/ui";
 import SeatRoster from "@/components/admin/SeatRoster";
+import { useSiteContent } from "@/components/admin/useSiteContent";
 
 // The review queue for per-seat customer submissions: everything buyers filed for individual seats of shared
 // accounts, newest first. One row per seat, so a five-user purchase shows five independent entries.
@@ -219,6 +220,8 @@ export default function AdminSeatInfoPage() {
         title="اطلاعات کاربران اکانت‌ها"
         desc="اطلاعاتی که خریداران برای هر پروفایل از اکانت‌های اشتراکی ارسال کرده‌اند، و وضعیت گارانتی هر پروفایل"
       />
+
+      <GuideCard />
 
       {/* search — the way into any purchased seat, whichever tab is open */}
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -539,5 +542,63 @@ export default function AdminSeatInfoPage() {
         </div>
       )}
     </div>
+  );
+}
+
+// The notice every buyer reads above the device-info box, edited where the details it governs are reviewed.
+// Clearing the address hides the notice; the rest of the box stays as it is.
+function GuideCard() {
+  const site = useSiteContent();
+  const guide = site.content?.seatInfoGuide;
+  if (!guide) return null;
+
+  const set = (patch: Partial<typeof guide>) =>
+    site.setContent((c) => (c ? { ...c, seatInfoGuide: { ...c.seatInfoGuide, ...patch } } : c));
+
+  return (
+    <Card className="mb-5 p-5">
+      <h3 className="text-sm font-bold text-white">راهنمای ثبت مشخصات دستگاه</h3>
+      <p className="mt-1 text-xs leading-6 text-white/45">
+        بالای کادر ثبت مشخصات، درشت به خریدار نشان داده می‌شود؛ نشانی مقاله زیر همان جمله به‌صورت لینک می‌آید.
+        اگر نشانی را خالی بگذارید، این پیام اصلاً نمایش داده نمی‌شود.
+      </p>
+      <div className="mt-4 grid gap-4 lg:grid-cols-3">
+        <Field label="متن اصلی">
+          <input
+            value={guide.text}
+            onChange={(e) => set({ text: e.target.value })}
+            placeholder="مشخصات دستگاه خود را طبق مقاله‌ی زیر ثبت کنید"
+            className={inputCls}
+          />
+        </Field>
+        <Field label="متن روی لینک">
+          <input
+            value={guide.linkText}
+            onChange={(e) => set({ linkText: e.target.value })}
+            placeholder="مقاله‌ی راهنمای ثبت مشخصات دستگاه"
+            className={inputCls}
+          />
+        </Field>
+        <Field label="نشانی مقاله">
+          <input
+            value={guide.url}
+            onChange={(e) => set({ url: e.target.value })}
+            dir="ltr"
+            placeholder="https://phoenixverify.com/blog/device-info-guide"
+            className={`${inputCls} text-left`}
+          />
+        </Field>
+      </div>
+      <div className="mt-4 flex items-center gap-3">
+        <button
+          onClick={site.save}
+          disabled={site.saving}
+          className="flex h-11 items-center gap-2 rounded-xl bg-gradient-to-l from-[#1733d6] to-[#3a64f2] px-6 text-sm font-bold text-white transition hover:brightness-110"
+        >
+          {site.saving ? <Spinner /> : "ذخیره راهنما"}
+        </button>
+        {site.saved && <span className="text-sm font-medium text-emerald-400">✓ ذخیره شد</span>}
+      </div>
+    </Card>
   );
 }

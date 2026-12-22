@@ -98,6 +98,13 @@ export const defaultSiteContent: SiteContent = {
     ],
     copyright: "تمام حقوق برای فونیکس وریفای محفوظ است",
   },
+  // Mirrors the server's own default (SeatInfoGuide) so a page rendered before the panel is reachable
+  // still shows the buyer where to read how.
+  seatInfoGuide: {
+    text: "مشخصات دستگاه خود را طبق مقاله‌ی زیر ثبت کنید",
+    linkText: "مقاله‌ی راهنمای ثبت مشخصات دستگاه",
+    url: "https://phoenixverify.com/blog/device-info-guide",
+  },
   blogAutoplaySeconds: 5,
   testimonialsEnabled: false,
   testimonialsAutoplaySeconds: 5,

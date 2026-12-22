@@ -187,6 +187,19 @@ public class SiteContent
     // before any reviews exist. The carousel also stays hidden when no comment is flagged for the home page.
     public bool TestimonialsEnabled { get; set; }
     public int TestimonialsAutoplaySeconds { get; set; } = 5;
+    // The notice above the device-info box on a customer's order. Kept here, not in the code, because the
+    // article it points at is ours to move or rewrite — the same lesson the footer's phone number taught.
+    public SeatInfoGuide SeatInfoGuide { get; set; } = new();
+}
+
+// What the buyer is told before filing their device details, and where to read how. Text is the headline,
+// LinkText is the words the link is on, so the article is plainly a link and not just a sentence about one.
+// A blank Url hides the whole notice.
+public class SeatInfoGuide
+{
+    public string Text { get; set; } = "مشخصات دستگاه خود را طبق مقاله‌ی زیر ثبت کنید";
+    public string LinkText { get; set; } = "مقاله‌ی راهنمای ثبت مشخصات دستگاه";
+    public string Url { get; set; } = "https://phoenixverify.com/blog/device-info-guide";
 }
 
 public class AdvancedSettings

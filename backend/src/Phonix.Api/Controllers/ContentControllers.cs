@@ -175,8 +175,26 @@ public class SiteContentController : ControllerBase
     public SiteContent Update(SiteContent input)
     {
         input.PromoBar = NormalizePromoBar(input.PromoBar);
+        input.SeatInfoGuide = NormalizeSeatInfoGuide(input.SeatInfoGuide);
         _store.UpdateSiteContent(input);
         return _store.GetSiteContent();
+    }
+
+    // The device-info notice is shown to buyers, so its link gets the same treatment as the promo strip's:
+    // a page of this site or a plain web address, nothing else. An address that doesn't pass leaves the whole
+    // notice hidden rather than putting a link nobody can vouch for in front of a customer.
+    public static SeatInfoGuide NormalizeSeatInfoGuide(SeatInfoGuide? guide)
+    {
+        guide ??= new SeatInfoGuide();
+        static string Clamp(string? s, int max) { var t = (s ?? "").Trim(); return t.Length > max ? t[..max] : t; }
+        guide.Text = Clamp(guide.Text, 300);
+        guide.LinkText = Clamp(guide.LinkText, 120);
+        var link = Clamp(guide.Url, 500);
+        var safe = (link.StartsWith('/') && !link.StartsWith("//"))
+                   || link.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                   || link.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+        guide.Url = safe ? link : "";
+        return guide;
     }
 
     // The strip renders on every page, so it is bounded and its link is kept to a page of this site or a plain
