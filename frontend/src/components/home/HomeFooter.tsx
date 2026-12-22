@@ -46,8 +46,11 @@ export default function HomeFooter({
 }) {
   const socials = (footer?.socials ?? []).filter((s) => isLive(s.href));
   const telegram = socials.find((s) => s.icon === "telegram");
-  const supportEmail = footer?.contact.email?.trim() || "support@phoenixverify.com";
-  const supportHours = footer?.contact.hours?.trim() || "همه‌روزه ۹ صبح تا ۱۲ شب";
+  // Same admin-managed source as the email and hours below. This line used to be a literal in the
+  // markup, so a number changed in the panel stayed on the old one everywhere the home footer is used.
+  const supportPhone = footer?.contact?.phone?.trim() || "۰۲۱-۹۱۰۱۳۵۴۵";
+  const supportEmail = footer?.contact?.email?.trim() || "support@phoenixverify.com";
+  const supportHours = footer?.contact?.hours?.trim() || "همه‌روزه ۹ صبح تا ۱۲ شب";
   return (
     <footer className="border-t border-[var(--hl-border)] bg-[var(--hl-surface)]">
       <div className="mx-auto max-w-[1840px] px-4 py-12 sm:px-8 sm:py-14 xl:px-16">
@@ -106,7 +109,7 @@ export default function HomeFooter({
             <ul className="flex flex-col gap-3 text-[15px] text-[var(--hl-ink-2)]">
               <li className="flex items-center gap-2">
                 <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.9v3a2 2 0 01-2.2 2 19.8 19.8 0 01-8.6-3 19.5 19.5 0 01-6-6 19.8 19.8 0 01-3-8.6A2 2 0 014.1 2h3a2 2 0 012 1.7c.1.9.4 1.8.7 2.6a2 2 0 01-.5 2.1L8.1 9.9a16 16 0 006 6l1.5-1.2a2 2 0 012.1-.4c.8.3 1.7.6 2.6.7a2 2 0 011.7 2z" /></svg>
-                <span dir="ltr">۰۲۱-۹۱۰۱۳۵۴۵</span>
+                <span dir="ltr">{supportPhone}</span>
               </li>
               <li className="flex items-center gap-2 min-w-0">
                 <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="M4 4h16v16H4zM4 6l8 6 8-6" /></svg>
