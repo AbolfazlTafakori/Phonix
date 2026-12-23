@@ -32,6 +32,9 @@ export default function CheckoutPage() {
   const [resent, setResent] = useState(false);
   const [resendError, setResendError] = useState("");
   const [placing, setPlacing] = useState(false);
+  // What the buyer is being told while they wait. Going to the gateway means filing the order and then
+  // reserving an amount at the gateway, and neither is instant — a button that only dims looks broken.
+  const [handover, setHandover] = useState("");
   const [error, setError] = useState("");
   const [doneCode, setDoneCode] = useState("");
   const [donePaid, setDonePaid] = useState(false);
@@ -338,6 +341,7 @@ export default function CheckoutPage() {
 
     setPlacing(true);
     setError("");
+    if (viaGateway) setHandover("در حال ثبت سفارش...");
     try {
       const methodLabel = selectedMethod?.title ?? "نامشخص";
       const paymentMethod = remainder === 0 ? "کیف پول" : walletUse > 0 ? `کیف پول + ${methodLabel}` : methodLabel;
@@ -376,11 +380,14 @@ export default function CheckoutPage() {
       // orders page, where the payment is waiting with a button to try again.
       clearCart();
       if (viaGateway) {
+        setHandover("در حال اتصال به درگاه پرداخت...");
         try {
           const link = await api.resid.startForOrder(order.code);
+          setHandover("در حال انتقال به صفحه‌ی پرداخت...");
           window.location.href = link.url;
           return;
         } catch (e) {
+          setHandover("");
           setDoneCode(order.code);
           setDonePaid(false);
           setError(e instanceof Error ? e.message : "ورود به درگاه ممکن نشد. از بخش سفارش‌ها دوباره تلاش کنید.");
@@ -391,6 +398,7 @@ export default function CheckoutPage() {
       setDonePaid(order.status === "Preparing");
       setDoneCode(order.code);
     } catch (e) {
+      setHandover("");
       setError(e instanceof Error ? e.message : "خطا در ثبت سفارش");
       setPlacing(false);
     }
@@ -700,10 +708,22 @@ export default function CheckoutPage() {
             disabled={placing || items.length === 0 || !emailVerified || overLevelItems.length > 0 || infoIncomplete || rulesIncomplete || (needsMethod && (methodId === null || (viaGateway ? pay.cardId === null : !isCardToCardComplete(pay))))}
             className="mt-5 flex h-12 w-full items-center justify-center rounded-xl bg-gradient-to-l from-[#ff7a2e] to-[#f0392c] text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-60"
           >
-            {placing ? "در حال ثبت..." : viaGateway ? "ورود به درگاه پرداخت" : "پرداخت و ثبت سفارش"}
+            {placing ? (handover || "در حال ثبت...") : viaGateway ? "ورود به درگاه پرداخت" : "پرداخت و ثبت سفارش"}
           </button>
         </div>
       </div>
+
+      {handover && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-4 rounded-2xl border border-[var(--hl-border)] hl-card px-8 py-7 text-center shadow-2xl">
+            <span className="h-10 w-10 animate-spin rounded-full border-2 border-[#ff7a2e] border-t-transparent" />
+            <p className="text-sm font-bold text-[var(--hl-ink)]">{handover}</p>
+            <p className="max-w-xs text-xs leading-6 text-[var(--hl-ink-2)]">
+              این صفحه را نبندید. تا لحظاتی دیگر به درگاه پرداخت منتقل می‌شوید.
+            </p>
+          </div>
+        </div>
+      )}
 
       {levelModal && (
         <div className="fixed inset-0 z-50 grid place-items-center p-4">

@@ -1714,6 +1714,7 @@ export type Transaction = {
   orderCode?: string | null;
   gatewayProvider?: string | null;
   gatewayStatus?: string | null;
+  gatewayExpiresAtUtc?: string | null;
 };
 
 export type Notification = {

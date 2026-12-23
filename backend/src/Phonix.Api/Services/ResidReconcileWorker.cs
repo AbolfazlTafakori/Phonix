@@ -28,6 +28,13 @@ public sealed class ResidReconcileWorker : BackgroundService
     // staff, who can still approve or reject it by hand like any other payment.
     private static readonly TimeSpan StopAskingAfter = TimeSpan.FromHours(6);
 
+    // How long a payment the gateway calls finished — expired, or cancelled at the payment page — is left
+    // alone before the order behind it is let go. The gateway's word is what counts here, not our own clock,
+    // but a transfer made in the last moments can still be confirmed a little afterwards, and a buyer who
+    // paid must never find their order cancelled. So the deadline passes, this much more goes by, and only
+    // then is the order released — with the stock put back and the buyer told why.
+    private static readonly TimeSpan LetGoAfter = TimeSpan.FromMinutes(10);
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
@@ -70,6 +77,26 @@ public sealed class ResidReconcileWorker : BackgroundService
 
             var state = (live.Status ?? "").Trim().ToLowerInvariant();
             store.SetGatewayStatus(tx.Id, state.Length == 0 ? "unknown" : state);
+
+            // Nobody paid, and the gateway says the chance has gone. Hold the order while the deadline and
+            // the grace after it run out, then release it: the seats go back on sale and the buyer is told,
+            // rather than being left with an order that says «در انتظار» for ever and stock nobody can buy.
+            if (state is "expired" or "cancelled")
+            {
+                if (tx.GatewayExpiresAtUtc is not DateTime deadline || DateTime.UtcNow - deadline < LetGoAfter) continue;
+
+                var note = state == "cancelled"
+                    ? "پرداخت در درگاه لغو شد."
+                    : "مهلت پرداخت در درگاه به پایان رسید و مبلغی دریافت نشد.";
+                var released = store.DecideTransaction(tx.Id, TxStatus.Rejected, "درگاه پرداخت خودکار", note, "درگاه رسید");
+                if (!released.Applied) continue;
+
+                _logger.LogInformation("Resid {Code} released: {Note}", tx.Code, note);
+                var closed = store.GetTransaction(tx.Id) ?? tx;
+                _ = mailer.TransactionDecidedAsync(closed);
+                continue;
+            }
+
             if (state != "paid" && state != "manual_confirmed") continue;
 
             // The same guard the webhook has: the gateway must be confirming the figure we reserved for this

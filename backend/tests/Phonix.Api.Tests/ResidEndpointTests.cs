@@ -407,3 +407,63 @@ public class ResidSecondLookTests
         Assert.True(cap <= 256 * 1024, "an unauthenticated endpoint must not read megabytes into memory");
     }
 }
+
+// Letting go of a payment the gateway says will never arrive: the order must not sit «در انتظار» for ever
+// holding stock, but a buyer who paid at the last moment must never find it cancelled under them.
+public class ResidExpiryTests
+{
+    private static readonly TimeSpan LetGoAfter = TimeSpan.FromMinutes(10);
+
+    private static bool MayLetGo(string state, DateTime? deadline, DateTime now) =>
+        state is "expired" or "cancelled"
+        && deadline is DateTime d && now - d >= LetGoAfter;
+
+    [Theory]
+    [InlineData("expired", -11, true)]    // the deadline and the grace have both gone by
+    [InlineData("cancelled", -11, true)]  // they pressed cancel at the payment page
+    [InlineData("expired", -9, false)]    // still inside the grace: a late confirmation may yet arrive
+    [InlineData("expired", 5, false)]     // the deadline has not even passed
+    [InlineData("pending", -60, false)]   // the gateway still says it is payable
+    [InlineData("paid", -60, false)]      // paid is never let go, however old
+    public void An_order_is_released_only_once_the_gateway_says_it_is_over_and_the_grace_has_gone(
+        string state, int minutesFromNow, bool released)
+    {
+        var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(released, MayLetGo(state, now.AddMinutes(minutesFromNow), now));
+    }
+
+    [Fact]
+    public void A_payment_with_no_deadline_is_never_released_on_a_guess()
+    {
+        var now = DateTime.UtcNow;
+        Assert.False(MayLetGo("expired", null, now));
+    }
+
+    // Releasing it is a rejection, and rejection already cancels the order, puts the stock back and tells
+    // the buyer. This pins that the release really does reach the order.
+    [Fact]
+    public void Releasing_the_payment_cancels_the_order_behind_it()
+    {
+        var store = TestStore.Create();
+        var buyer = store.RegisterUser(new AppUser { Name = "ر", Username = "expbuyer", Password = "x", Email = "e@example.com", EmailVerified = true, VerificationLevel = 3 });
+        var card = store.AddCard(buyer.Id, "6037991234567893", "نگار شریفی", "/uploads/c.png").Card!;
+        store.SetCardStatus(card.Id, BankCardStatus.Approved, null);
+        var method = store.AddPaymentMethod(new PaymentMethod { Type = PaymentType.Gateway, Title = "درگاه", Value = "resid", IsActive = true });
+        var product = store.AddProduct(new Product { Name = "P", CategoryId = 1, Price = 50_000, Stock = 5, IsActive = true });
+
+        var placed = store.PlaceOrder(buyer, new[] { (product.Id, 1, (int?)null) }, "درگاه", false, null, method.Id,
+            new RemainderPayment(card.Id, null, null, null, null, Gateway: true), customerCheckout: true);
+        Assert.Null(placed.Error);
+        var order = placed.Order!;
+        Assert.Equal(OrderStatus.PendingApproval, order.Status);
+
+        var payment = store.GetUserTransactions(buyer.Id).Single(t => t.Type == TxTypes.OrderPayment);
+        var released = store.DecideTransaction(payment.Id, TxStatus.Rejected, "درگاه پرداخت خودکار",
+            "مهلت پرداخت در درگاه به پایان رسید و مبلغی دریافت نشد.", "درگاه رسید");
+
+        Assert.True(released.Applied);
+        Assert.Equal(OrderStatus.Cancelled, store.GetOrder(order.Id)!.Status);
+        Assert.Equal(0, store.GetUser(buyer.Id)!.Wallet);          // nothing was collected, nothing refunded
+        Assert.NotEmpty(store.GetUserNotifications(buyer.Id));      // and the buyer was told
+    }
+}

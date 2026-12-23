@@ -16,6 +16,15 @@ import type { Order, SeatRevocation, Tutorial } from "@/lib/types";
 
 const cancellable = (status: Order["status"]) => status === "PendingApproval" || status === "Preparing";
 
+// What is left of the gateway's hold on this payment, said plainly. Once it is gone the order is released
+// on its own a few minutes later, so the buyer is told that rather than left wondering.
+function payWindow(expiresAtUtc: string): string {
+  const left = Math.round((new Date(expiresAtUtc).getTime() - Date.now()) / 60000);
+  if (left > 1) return `${left.toLocaleString("fa-IR")} دقیقه تا پایان مهلت پرداخت`;
+  if (left >= 0) return "کمتر از یک دقیقه تا پایان مهلت پرداخت";
+  return "مهلت پرداخت گذشت — این سفارش به‌زودی لغو می‌شود";
+}
+
 export default function OrdersPage() {
   const { user } = useAuth();
   const [orders, setOrders] = useState<Order[]>([]);
@@ -35,8 +44,10 @@ export default function OrdersPage() {
   const [revocations, setRevocations] = useState<SeatRevocation[]>([]);
   // Orders whose unpaid remainder is sitting on the automatic gateway, so the buyer can go back and finish
   // paying instead of being stranded with an order they cannot pay for.
-  const [gatewayOrders, setGatewayOrders] = useState<Set<string>>(new Set());
+  // order code → when its reserved amount at the gateway runs out (null when it has none open yet).
+  const [gatewayOrders, setGatewayOrders] = useState<Map<string, string | null>>(new Map());
   const [resuming, setResuming] = useState<string | null>(null);
+  const [handover, setHandover] = useState("");
   // How-to guides for the products this customer has paid for (the server only returns those).
   const [tutorials, setTutorials] = useState<Tutorial[]>([]);
   const tutorialsFor = (productId: number) => tutorials.filter((t) => t.productIds.includes(productId));
@@ -45,10 +56,13 @@ export default function OrdersPage() {
   // is already open when there is one, so this never reserves a second amount for the same order.
   async function resumePayment(code: string) {
     setResuming(code);
+    setHandover("در حال اتصال به درگاه پرداخت...");
     try {
       const link = await api.resid.startForOrder(code);
+      setHandover("در حال انتقال به صفحه‌ی پرداخت...");
       window.location.href = link.url;
     } catch (e) {
+      setHandover("");
       setError(e instanceof Error ? e.message : "ورود به درگاه ممکن نشد. کمی بعد دوباره تلاش کنید.");
       setResuming(null);
     }
@@ -74,10 +88,10 @@ export default function OrdersPage() {
             .transactions()
             .then((txs) =>
               setGatewayOrders(
-                new Set(
+                new Map(
                   txs
                     .filter((t) => t.status === "Pending" && t.gatewayProvider && t.orderCode)
-                    .map((t) => t.orderCode as string),
+                    .map((t) => [t.orderCode as string, t.gatewayExpiresAtUtc ?? null]),
                 ),
               ),
             )
@@ -114,6 +128,19 @@ export default function OrdersPage() {
 
   return (
     <div>
+      {/* Over everything while the buyer is on their way to the gateway, so nothing invites a second click. */}
+      {handover && (
+        <div className="fixed inset-0 z-[60] grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="flex flex-col items-center gap-4 rounded-2xl border px-8 py-7 text-center shadow-2xl"
+               style={{ background: "var(--ac-panel)", borderColor: "var(--ac-panel-border)" }}>
+            <span className="h-10 w-10 animate-spin rounded-full border-2 border-t-transparent" style={{ borderColor: "var(--ac-btn)", borderTopColor: "transparent" }} />
+            <p className="text-sm font-bold" style={{ color: "var(--ac-title)" }}>{handover}</p>
+            <p className="max-w-xs text-xs leading-6" style={{ color: "var(--ac-muted)" }}>
+              این صفحه را نبندید. تا لحظاتی دیگر به درگاه پرداخت منتقل می‌شوید.
+            </p>
+          </div>
+        </div>
+      )}
       <PageTitle title="سفارش‌های من" desc="وضعیت سفارش‌ها و تاریخچه‌ی خرید شما." />
 
       {loading ? (
@@ -289,6 +316,13 @@ export default function OrdersPage() {
                           >
                             {resuming === o.code ? "در حال اتصال..." : "ادامه‌ی پرداخت"}
                           </button>
+                        )}
+                        {/* How long the reserved amount still stands. After it runs out the order is let
+                            go on its own, so saying nothing would leave the buyer guessing. */}
+                        {o.status === "PendingApproval" && gatewayOrders.get(o.code) && (
+                          <span className="text-xs font-medium" style={{ color: "var(--ac-muted)" }}>
+                            {payWindow(gatewayOrders.get(o.code) as string)}
+                          </span>
                         )}
                         <a
                           href={`/invoice?id=${o.id}`}

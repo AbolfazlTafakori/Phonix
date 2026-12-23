@@ -21,6 +21,15 @@ const QUICK: { value: number; label: string }[] = [
   { value: 25_000_000, label: "۲۵ میلیون" },
 ];
 
+// What is left of the gateway's hold on a deposit. Once it is gone the deposit is let go on its own a few
+// minutes later, so saying nothing would leave the buyer watching a row that never changes.
+function payWindow(expiresAtUtc: string): string {
+  const left = Math.round((new Date(expiresAtUtc).getTime() - Date.now()) / 60000);
+  if (left > 1) return `${left.toLocaleString("fa-IR")} دقیقه مهلت`;
+  if (left >= 0) return "کمتر از یک دقیقه";
+  return "مهلت گذشت";
+}
+
 export default function WalletPage() {
   const { user } = useAuth();
   const [balance, setBalance] = useState(0);
@@ -108,18 +117,41 @@ export default function WalletPage() {
   }, []);
 
   const [resuming, setResuming] = useState<number | null>(null);
+  // Said to the buyer while they wait to be handed over: filing the deposit and reserving an amount at the
+  // gateway both take a moment, and a page that only dims looks broken.
+  const [handover, setHandover] = useState("");
 
   // Back to the gateway for a deposit that was never paid. The server hands back the link already open when
   // there is one, so this never reserves a second amount for the same deposit.
   async function resume(id: number) {
     setResuming(id);
+    setHandover("در حال اتصال به درگاه پرداخت...");
     try {
       const link = await api.resid.start(id);
+      setHandover("در حال انتقال به صفحه‌ی پرداخت...");
       window.location.href = link.url;
     } catch (e) {
+      setHandover("");
       setNote({ ok: false, text: e instanceof Error ? e.message : "ورود به درگاه ممکن نشد." });
       setResuming(null);
     }
+  }
+
+  // Shown over everything while the buyer is on their way to the gateway, so nothing invites a second click.
+  function HandoverVeil() {
+    if (!handover) return null;
+    return (
+      <div className="fixed inset-0 z-[60] grid place-items-center bg-black/75 p-4 backdrop-blur-sm">
+        <div className="flex flex-col items-center gap-4 rounded-2xl border px-8 py-7 text-center shadow-2xl"
+             style={{ background: "var(--ac-panel)", borderColor: "var(--ac-panel-border)" }}>
+          <span className="h-10 w-10 animate-spin rounded-full border-2 border-t-transparent" style={{ borderColor: "var(--ac-btn)", borderTopColor: "transparent" }} />
+          <p className="text-sm font-bold" style={{ color: "var(--ac-title)" }}>{handover}</p>
+          <p className="max-w-xs text-xs leading-6" style={{ color: "var(--ac-muted)" }}>
+            این صفحه را نبندید. تا لحظاتی دیگر به درگاه پرداخت منتقل می‌شوید.
+          </p>
+        </div>
+      </div>
+    );
   }
 
   async function charge() {
@@ -146,7 +178,9 @@ export default function WalletPage() {
       });
       if (viaGateway) {
         // The deposit is filed and waiting; now they go and pay for it.
+        setHandover("در حال اتصال به درگاه پرداخت...");
         const link = await api.resid.start(tx.id);
+        setHandover("در حال انتقال به صفحه‌ی پرداخت...");
         window.location.href = link.url;
         return;
       }
@@ -155,6 +189,7 @@ export default function WalletPage() {
       await load();
       setNote({ ok: true, text: "درخواست واریز ثبت شد. پس از تأیید پشتیبانی، مبلغ به کیف پول شما افزوده می‌شود." });
     } catch (e) {
+      setHandover("");
       setNote({ ok: false, text: e instanceof Error ? e.message : "ثبت درخواست ناموفق بود." });
     } finally {
       setCharging(false);
@@ -203,6 +238,7 @@ export default function WalletPage() {
 
   return (
     <div>
+      <HandoverVeil />
       <PageTitle title="کیف پول" desc="موجودی و تراکنش‌های حساب خود را مدیریت کنید." />
 
       <div className="mb-6 grid gap-4 sm:grid-cols-3">
@@ -368,6 +404,9 @@ export default function WalletPage() {
                 <div className="flex shrink-0 items-center gap-3">
                   {/* A deposit left half-finished at the gateway — the tab was closed, the redirect failed.
                       Without this the money has nowhere to go and the row just sits there for ever. */}
+                  {t.status === "Pending" && t.gatewayProvider && t.gatewayExpiresAtUtc && (
+                    <span className="text-[11px]" style={{ color: "var(--ac-muted)" }}>{payWindow(t.gatewayExpiresAtUtc)}</span>
+                  )}
                   {t.status === "Pending" && t.gatewayProvider && (
                     <button
                       onClick={() => resume(t.id)}
