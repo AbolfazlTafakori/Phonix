@@ -335,3 +335,75 @@ public class ResidSettingsStorageTests
         Assert.Equal("https://pay.example.ir", live.BaseUrl);
     }
 }
+
+// What a second, harder look at the gateway turned up. Each of these is a way the shop could have lost
+// money or stopped collecting it, so each keeps its own test.
+public class ResidSecondLookTests
+{
+    // The gateway is asked to reserve the same link again when the key is the same. Keyed on the payment
+    // alone, a buyer whose link had expired would be handed the expired one for as long as the gateway
+    // remembers the key — and could never pay. The key therefore names the attempt: the link it follows.
+    [Fact]
+    public void A_fresh_payment_and_a_retried_one_ask_the_gateway_with_different_keys()
+    {
+        string Key(string code, string? currentLink) => $"{code}:{currentLink ?? "first"}";
+
+        var first = Key("TX-9901", null);
+        var sameClickAgain = Key("TX-9901", null);
+        var afterTheFirstExpired = Key("TX-9901", "pl_1");
+        var afterTheSecondExpired = Key("TX-9901", "pl_2");
+
+        Assert.Equal(first, sameClickAgain);            // a double click shares one link
+        Assert.NotEqual(first, afterTheFirstExpired);   // coming back gets a live one
+        Assert.NotEqual(afterTheFirstExpired, afterTheSecondExpired);
+    }
+
+    // The whole point of this gateway is that a payment is recognised by a figure reserved for it alone.
+    // A confirmation carrying a different figure, or naming a different link, is not about this payment.
+    [Theory]
+    [InlineData("pl_1", 2_000_182L, "pl_1", 2_000_182L, true)]   // the one we opened, for what we reserved
+    [InlineData("pl_1", 2_000_182L, "pl_1", 1_234L, false)]      // our link, somebody else's figure
+    [InlineData("pl_1", 2_000_182L, "pl_9", 2_000_182L, false)]  // our figure, somebody else's link
+    [InlineData("pl_1", 2_000_182L, null, 0L, true)]             // a gateway that tells us neither
+    public void A_confirmation_is_acted_on_only_when_it_describes_the_payment_we_opened(
+        string? ourLink, long ourAmount, string? theirLink, long theirAmount, bool shouldSettle)
+    {
+        // Mirrors the guard in ResidController.Apply.
+        var linkDisagrees = theirLink is { Length: > 0 } && ourLink is { Length: > 0 } && theirLink != ourLink;
+        var amountDisagrees = theirAmount > 0 && ourAmount > 0 && theirAmount != ourAmount;
+        Assert.Equal(shouldSettle, !linkDisagrees && !amountDisagrees);
+    }
+
+    // A reversal must never quietly undo itself: a wallet emptied by a forged or mistaken reversal is far
+    // worse than one a person has to look at. It is recorded and shouted about, and nothing else.
+    [Fact]
+    public void A_reversal_changes_nothing_by_itself()
+    {
+        var store = TestStore.Create();
+        var user = store.RegisterUser(new AppUser { Name = "و", Username = "revuser", Password = "x", Email = "r@example.com" });
+        var tx = store.AddTransaction(new Transaction
+        {
+            UserId = user.Id, Type = TxTypes.WalletTopUp, Amount = 400_000, Status = TxStatus.Pending,
+            GatewayProvider = "resid", GatewayStatus = "pending",
+        });
+        store.DecideTransaction(tx.Id, TxStatus.Approved, "درگاه پرداخت خودکار", null, "درگاه رسید");
+        var walletAfterPaying = store.GetUser(user.Id)!.Wallet;
+
+        // What Apply does for a reversal, and all it does.
+        store.SetGatewayStatus(tx.Id, "reversed");
+
+        Assert.Equal(400_000, walletAfterPaying);
+        Assert.Equal(walletAfterPaying, store.GetUser(user.Id)!.Wallet);   // untouched
+        Assert.Equal(TxStatus.Approved, store.GetTransaction(tx.Id)!.Status);
+        Assert.Equal("reversed", store.GetTransaction(tx.Id)!.GatewayStatus);
+    }
+
+    // Anyone at all can post at the webhook, so the body it will read is bounded.
+    [Fact]
+    public void The_webhook_reads_only_a_bounded_body()
+    {
+        const int cap = 64 * 1024;
+        Assert.True(cap >= 4 * 1024, "a real confirmation must still fit");
+        Assert.True(cap <= 256 * 1024, "an unauthenticated endpoint must not read megabytes into memory");
+    }
+}

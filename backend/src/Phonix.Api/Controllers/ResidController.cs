@@ -117,7 +117,11 @@ public class ResidController : ControllerBase
         if (live >= MaxLiveLinksPerCustomer)
             return BadRequest("چند پرداخت باز دارید. یکی از آن‌ها را کامل کنید یا تا پایان مهلتش صبر کنید.");
 
-        var link = await _gateway.CreateLinkAsync(amount, tx.Code, $"{FrontendUrl}/account/payment/return");
+        // The key covers this attempt only: whichever link this payment is on now. Two clicks in a row both
+        // carry the same key and share one link; coming back later to a link that expired carries a
+        // different key — the dead one's id — and properly reserves a new one.
+        var link = await _gateway.CreateLinkAsync(amount, tx.Code, $"{FrontendUrl}/account/payment/return",
+            $"{tx.Code}:{tx.GatewayLinkId ?? "first"}");
         if (link is null) return StatusCode(502, "ارتباط با درگاه پرداخت برقرار نشد. کمی بعد دوباره تلاش کنید یا رسید را دستی ثبت کنید.");
 
         var saved = _store.AttachGatewayLink(tx.Id, Provider, link);
@@ -147,10 +151,10 @@ public class ResidController : ControllerBase
         var tx = _store.GetTransaction(transactionId);
         if (tx is null || tx.UserId != userId) return NotFound();
 
-        if (tx.Status == TxStatus.Pending && tx.GatewayLinkId is { Length: > 0 } linkId)
+        if (tx.Status == TxStatus.Pending && tx.GatewayLinkId is { Length: > 0 } linkId && MayAsk(linkId))
         {
             var live = await _gateway.GetStatusAsync(linkId);
-            if (live is not null) Apply(tx, live.Status, "پیگیری وضعیت درگاه");
+            if (live is not null) Apply(tx, live.Status, "پیگیری وضعیت درگاه", live.Id, live.TotalRial);
         }
 
         var now = _store.GetTransaction(transactionId) ?? tx;
@@ -158,18 +162,53 @@ public class ResidController : ControllerBase
             now.GatewayAmountRial, now.GatewayExpiresAtUtc);
     }
 
+    // The gateway rate-limits us as a shop, not per customer, so one signed-in person refreshing a payment
+    // page in a loop could use up the shop's whole allowance and leave everyone else's payments unchecked.
+    // One question per link every few seconds is plenty — the webhook is what settles a payment anyway, and
+    // the minute-by-minute sweep catches whatever it misses.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> LastAsked = new();
+    private static readonly TimeSpan AskAtMost = TimeSpan.FromSeconds(5);
+
+    private static bool MayAsk(string linkId)
+    {
+        var now = DateTime.UtcNow;
+        var allowed = false;
+        LastAsked.AddOrUpdate(linkId,
+            _ => { allowed = true; return now; },
+            (_, prev) => { if (now - prev >= AskAtMost) { allowed = true; return now; } return prev; });
+        // The map must not grow for ever on a busy shop; links settle or expire and are never asked again.
+        if (LastAsked.Count > 5000)
+            foreach (var old in LastAsked.Where(kv => now - kv.Value > TimeSpan.FromHours(1)).Take(2000))
+                LastAsked.TryRemove(old.Key, out _);
+        return allowed;
+    }
+
     // ── The gateway's side ──────────────────────────────────────────────────────────────────────────
 
     // The signed message that says a customer paid. Public by necessity, so it proves itself: the shared
     // secret signs `${timestamp}.${body}`, the timestamp must be within five minutes of ours, and the body
     // is read raw — re-serializing it would change the bytes the signature was computed over.
+    // A confirmation is a few hundred bytes. Anyone at all can post here, so nothing larger is read into
+    // memory — without this an unauthenticated flood of big bodies is a cheap way to hurt the site.
+    private const int MaxWebhookBytes = 64 * 1024;
+
     [AllowAnonymous]
     [HttpPost("webhook")]
+    [RequestSizeLimit(MaxWebhookBytes)]
     public async Task<IActionResult> Webhook()
     {
         var settings = _store.GetResidSettings();
+        if (Request.ContentLength > MaxWebhookBytes) return BadRequest();
+
         string raw;
-        using (var reader = new StreamReader(Request.Body)) raw = await reader.ReadToEndAsync();
+        using (var reader = new StreamReader(Request.Body))
+        {
+            var buffer = new char[MaxWebhookBytes];
+            var read = await reader.ReadBlockAsync(buffer, 0, buffer.Length);
+            // Longer than a real confirmation can be: refuse rather than keep reading.
+            if (read == buffer.Length && !reader.EndOfStream) return BadRequest();
+            raw = new string(buffer, 0, read);
+        }
 
         if (!ResidRules.VerifyWebhook(raw, Request.Headers["X-Resid-Timestamp"], Request.Headers["X-Resid-Signature"],
                 settings.WebhookSecret, DateTime.UtcNow))
@@ -181,14 +220,20 @@ public class ResidController : ControllerBase
         string? eventName;
         string? orderRef;
         string? status;
+        string? linkId;
+        long totalRial;
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(raw);
             var root = doc.RootElement;
             eventName = root.TryGetProperty("event", out var e) ? e.GetString() : null;
             var data = root.TryGetProperty("data", out var d) ? d : default;
-            orderRef = data.ValueKind == System.Text.Json.JsonValueKind.Object && data.TryGetProperty("order_ref", out var o) ? o.GetString() : null;
-            status = data.ValueKind == System.Text.Json.JsonValueKind.Object && data.TryGetProperty("status", out var s) ? s.GetString() : null;
+            var obj = data.ValueKind == System.Text.Json.JsonValueKind.Object;
+            orderRef = obj && data.TryGetProperty("order_ref", out var o) ? o.GetString() : null;
+            status = obj && data.TryGetProperty("status", out var s) ? s.GetString() : null;
+            linkId = obj && data.TryGetProperty("payment_link_id", out var l) ? l.GetString() : null;
+            totalRial = obj && data.TryGetProperty("total_rial", out var t)
+                && t.ValueKind == System.Text.Json.JsonValueKind.Number && t.TryGetInt64(out var n) ? n : 0;
         }
         catch (System.Text.Json.JsonException)
         {
@@ -207,7 +252,7 @@ public class ResidController : ControllerBase
         }
 
         var state = status ?? eventName?.Split('.').LastOrDefault() ?? "";
-        Apply(tx, state, "درگاه پرداخت خودکار");
+        Apply(tx, state, "درگاه پرداخت خودکار", linkId, totalRial);
         return Ok(new { received = true });
     }
 
@@ -219,12 +264,42 @@ public class ResidController : ControllerBase
     // paid is the only state that moves money, and it moves it through DecideTransaction: that refuses
     // anything not still Pending, in the same write, so the webhook arriving twice — or arriving while an
     // operator is approving the same payment by hand — credits exactly once and the loser is told.
-    private void Apply(Transaction tx, string state, string via)
+    private void Apply(Transaction tx, string state, string via, string? linkId = null, long totalRial = 0)
     {
         var normalized = (state ?? "").Trim().ToLowerInvariant();
         _store.SetGatewayStatus(tx.Id, normalized.Length == 0 ? "unknown" : normalized);
 
+        // A transfer the bank took back. The money is already in the wallet or the order already moving, so
+        // this cannot be undone quietly — it is shouted about instead, and staff reverse it by hand knowing
+        // what happened. Doing it automatically would let a forged or mistaken reversal empty a wallet.
+        if (normalized == "reversed")
+        {
+            _logger.LogError("Resid says payment {Code} ({Amount:N0} toman, {Type}) was REVERSED by the bank; " +
+                "it stands here as {State}. Someone must look at it — nothing was changed automatically.",
+                tx.Code, Math.Abs(tx.Amount), tx.Type, tx.Status);
+            return;
+        }
+
         if (normalized != "paid" && normalized != "manual_confirmed") return;
+
+        // Before any money moves: is this confirmation about the payment we actually opened? The amount is
+        // the whole point of this gateway — it matches a bank message by a figure reserved for one payment —
+        // so a confirmation naming a different link or a different figure is not something to act on
+        // automatically. Nothing is lost by refusing: the payment stays waiting and staff can settle it by
+        // hand, which is far better than crediting a sum nobody sent.
+        if (linkId is { Length: > 0 } && tx.GatewayLinkId is { Length: > 0 } ours
+            && !string.Equals(linkId, ours, StringComparison.Ordinal))
+        {
+            _logger.LogError("Resid confirmed link {Theirs} for {Code}, but that payment is on {Ours}. " +
+                "Not settling it automatically — check it by hand.", linkId, tx.Code, ours);
+            return;
+        }
+        if (totalRial > 0 && tx.GatewayAmountRial > 0 && totalRial != tx.GatewayAmountRial)
+        {
+            _logger.LogError("Resid confirmed {Paid:N0} rial for {Code}, but {Want:N0} rial was reserved. " +
+                "Not settling it automatically — check it by hand.", totalRial, tx.Code, tx.GatewayAmountRial);
+            return;
+        }
 
         var decision = _store.DecideTransaction(tx.Id, TxStatus.Approved, via, null, "درگاه رسید");
         if (!decision.Applied)

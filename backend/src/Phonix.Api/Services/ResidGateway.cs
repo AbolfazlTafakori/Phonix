@@ -12,7 +12,13 @@ public interface IResidGateway
 {
     // Reserves a payable link for an exact Toman amount. `orderRef` is our transaction code, which is what
     // comes back on the webhook — it is how a confirmation finds the payment it belongs to.
-    Task<ResidLink?> CreateLinkAsync(long amountToman, string orderRef, string? callbackUrl, CancellationToken ct = default);
+    //
+    // `idempotencyKey` decides what a repeat of this call means to the gateway: the same key hands back the
+    // link already reserved instead of burning a second amount. It must therefore identify THIS attempt,
+    // not the payment — keyed on the payment alone, a buyer coming back to a link that had expired would be
+    // handed the dead one again, for as long as the gateway remembers the key, and could never pay at all.
+    Task<ResidLink?> CreateLinkAsync(long amountToman, string orderRef, string? callbackUrl,
+        string? idempotencyKey = null, CancellationToken ct = default);
     Task<ResidStatus?> GetStatusAsync(string linkId, CancellationToken ct = default);
     Task<bool> CancelAsync(string linkId, CancellationToken ct = default);
     // A configuration check for the panel: does this base URL + key pair actually answer us?
@@ -32,7 +38,8 @@ public sealed class ResidGateway : IResidGateway
         _logger = logger;
     }
 
-    public async Task<ResidLink?> CreateLinkAsync(long amountToman, string orderRef, string? callbackUrl, CancellationToken ct = default)
+    public async Task<ResidLink?> CreateLinkAsync(long amountToman, string orderRef, string? callbackUrl,
+        string? idempotencyKey = null, CancellationToken ct = default)
     {
         var s = _store.GetResidSettings();
         if (!Ready(s)) return null;
@@ -45,9 +52,11 @@ public sealed class ResidGateway : IResidGateway
         };
         if (!string.IsNullOrWhiteSpace(callbackUrl)) body["callback_url"] = callbackUrl;
 
-        // The idempotency key is our own reference: a network retry then returns the SAME reserved link and
-        // the same unique amount, instead of burning a second code and leaving a stray link behind.
-        using var res = await SendAsync(s, HttpMethod.Post, "/v1/payment-links", body, orderRef, ct);
+        // Two clicks on «ورود به درگاه» a moment apart send the same key and get one link back, rather than
+        // two reserved amounts of which the buyer can only ever pay one. A later, deliberate re-open sends a
+        // different key (see the caller) and is meant to reserve a fresh one.
+        using var res = await SendAsync(s, HttpMethod.Post, "/v1/payment-links", body,
+            idempotencyKey is { Length: > 0 } ? idempotencyKey : orderRef, ct);
         if (res is null) return null;
 
         var root = res.RootElement;

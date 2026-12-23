@@ -50,19 +50,36 @@ public sealed class ResidReconcileWorker : BackgroundService
         var settings = store.GetResidSettings();
         if (!settings.Enabled) return;
 
+        // A gateway that accepts connections but never answers costs fifteen seconds per payment. Without a
+        // ceiling one slow spell would leave a sweep running for hours, so each pass does what it can in a
+        // fair share of the minute and the rest waits for the next one — they are not going anywhere.
+        var until = DateTime.UtcNow.AddSeconds(45);
+        var asked = 0;
+
         foreach (var tx in store.GetPendingGatewayTransactions("resid"))
         {
             if (ct.IsCancellationRequested) return;
+            if (asked >= 100 || DateTime.UtcNow > until) break;
             if (tx.GatewayLinkId is not { Length: > 0 } linkId) continue;
             // Nothing to chase before the buyer has had a chance to pay, and nothing to chase forever.
             if (tx.GatewayExpiresAtUtc is DateTime expires && DateTime.UtcNow - expires > StopAskingAfter) continue;
 
+            asked++;
             var live = await gateway.GetStatusAsync(linkId, ct);
             if (live is null) continue;
 
             var state = (live.Status ?? "").Trim().ToLowerInvariant();
             store.SetGatewayStatus(tx.Id, state.Length == 0 ? "unknown" : state);
             if (state != "paid" && state != "manual_confirmed") continue;
+
+            // The same guard the webhook has: the gateway must be confirming the figure we reserved for this
+            // payment, not some other one. A mismatch is left for staff rather than settled on a guess.
+            if (live.TotalRial > 0 && tx.GatewayAmountRial > 0 && live.TotalRial != tx.GatewayAmountRial)
+            {
+                _logger.LogError("Resid reports {Paid:N0} rial paid for {Code}, but {Want:N0} rial was reserved; leaving it for staff.",
+                    live.TotalRial, tx.Code, tx.GatewayAmountRial);
+                continue;
+            }
 
             var decision = store.DecideTransaction(tx.Id, TxStatus.Approved, "درگاه پرداخت خودکار (پیگیری)", null, "درگاه رسید");
             if (!decision.Applied) continue;
