@@ -71,6 +71,10 @@ try
     builder.Services.AddHostedService<EmailLogPersistenceWorker>();
     builder.Services.AddSingleton<IEmailSender, EmailSender>();
     builder.Services.AddSingleton<IUserMailer, UserMailer>();
+    // The automatic card-to-card gateway: the client that reserves payment links, and the sweep that asks
+    // it about payments whose confirmation never reached us.
+    builder.Services.AddSingleton<IResidGateway, ResidGateway>();
+    builder.Services.AddHostedService<ResidReconcileWorker>();
     // Reading the shop's INBOUND mailbox. Stateless — it opens a connection per call — so a singleton is
     // just a cheap way to avoid rebuilding it, not shared state.
     builder.Services.AddSingleton<IMailboxService, MailboxService>();

@@ -85,7 +85,10 @@ public class PaymentSettingsController : ControllerBase
 
 public record TxActionInput(string? Note);
 public record WithdrawInput(long Amount, string? Destination);
-public record TopUpInput(long Amount, int? CardId, string? Method, string? ReceiptUrl, string? TrackingNumber, string? PaymentDate, string? Description);
+// Gateway: the deposit is being collected through the automatic card-to-card gateway, so it is filed with
+// nothing to prove yet — the buyer transfers afterwards and the gateway confirms it from the bank's message.
+public record TopUpInput(long Amount, int? CardId, string? Method, string? ReceiptUrl, string? TrackingNumber,
+    string? PaymentDate, string? Description, bool Gateway = false);
 
 [ApiController]
 [Route("api/transactions")]
@@ -183,17 +186,27 @@ public class TransactionsController : ControllerBase
         if (card is null || card.UserId != user.Id || card.Status != BankCardStatus.Approved)
             return BadRequest("کارت انتخاب‌شده معتبر یا تأییدشده نیست.");
 
+        var resid = _store.GetResidSettings();
+        var viaGateway = input.Gateway && resid is { Enabled: true, ForWallet: true };
+        if (viaGateway && resid.MaxAutoAmount > 0 && amount > resid.MaxAutoAmount)
+            return BadRequest($"مبلغ شارژ از سقف درگاه خودکار ({resid.MaxAutoAmount:N0} تومان) بیشتر است.");
+
         var tracking = (input.TrackingNumber ?? "").Trim();
-        if (tracking.Length == 0) return BadRequest("شماره پیگیری واریز را وارد کنید.");
         var payDate = (input.PaymentDate ?? "").Trim();
-        if (payDate.Length == 0) return BadRequest("تاریخ پرداخت را وارد کنید.");
-        if (!JalaliDate.IsValidAndNotFuture(payDate))
-            return BadRequest("تاریخ پرداخت نامعتبر است یا از امروز جلوتر است.");
+        // Nothing has been transferred yet on the gateway path, so there is no tracking number, date or
+        // receipt to ask for; the card is still checked above, exactly as on the manual path.
+        if (!viaGateway)
+        {
+            if (tracking.Length == 0) return BadRequest("شماره پیگیری واریز را وارد کنید.");
+            if (payDate.Length == 0) return BadRequest("تاریخ پرداخت را وارد کنید.");
+            if (!JalaliDate.IsValidAndNotFuture(payDate))
+                return BadRequest("تاریخ پرداخت نامعتبر است یا از امروز جلوتر است.");
+        }
 
         // The receipt is the proof of the out-of-band transfer; when the store requires it, a top-up
         // can't be filed without one so staff always have something to verify against.
         var receipt = string.IsNullOrWhiteSpace(input.ReceiptUrl) ? null : input.ReceiptUrl.Trim();
-        if (_store.GetPaymentSettings().RequireReceipt && receipt is null)
+        if (!viaGateway && _store.GetPaymentSettings().RequireReceipt && receipt is null)
             return BadRequest("بارگذاری رسید واریز الزامی است.");
         // The receipt is submitted as an id from UploadReceipt, and the id encodes its uploader — so a
         // deposit can only be filed against a receipt this user actually uploaded, never someone else's.
@@ -204,7 +217,9 @@ public class TransactionsController : ControllerBase
         {
             Type = TxTypes.WalletTopUp,
             Amount = amount,
-            Method = string.IsNullOrWhiteSpace(input.Method) ? "واریز آفلاین" : input.Method.Trim(),
+            Method = viaGateway ? "درگاه پرداخت خودکار"
+                : string.IsNullOrWhiteSpace(input.Method) ? "واریز آفلاین" : input.Method.Trim(),
+            GatewayProvider = viaGateway ? "resid" : null,
             Status = TxStatus.Pending,
             UserId = user.Id,
             UserName = string.IsNullOrWhiteSpace(user.Name) ? user.Username : user.Name,
@@ -217,7 +232,9 @@ public class TransactionsController : ControllerBase
         var saved = _store.AddTransaction(tx);
         // Push the new receipt to the admin Telegram chat for one-tap approve/reject (no-op unless the
         // receipt bot is enabled). Fire-and-forget: filing the deposit never waits on or fails with Telegram.
-        _ = _receiptBot.NotifyDepositAsync(saved, CancellationToken.None);
+        // Nothing to show staff on the gateway path until the money actually arrives; the gateway's own
+        // confirmation is what files it, and that goes through the same approval path as a receipt.
+        if (!viaGateway) _ = _receiptBot.NotifyDepositAsync(saved, CancellationToken.None);
         return saved;
     }
 

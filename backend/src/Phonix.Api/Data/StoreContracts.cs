@@ -37,7 +37,11 @@ public sealed record Decision<T>(T? Item, bool Applied) where T : class;
 public record BotCheckout(string ReceiptId, string? TrackingNumber, string PayerName);
 
 // The out-of-band part of a partly-paid order: the card the buyer sent money to and the proof they attached.
-public record RemainderPayment(int? CardId, string? ReceiptUrl, string? TrackingNumber, string? PaymentDate, string? Description);
+// Gateway: the buyer is paying the remainder through the automatic card-to-card gateway, so there is no
+// receipt, tracking number or payment date to give — they have not transferred anything yet. The payment is
+// filed waiting, a link is reserved for it, and the gateway confirms it from the bank's own message.
+public record RemainderPayment(int? CardId, string? ReceiptUrl, string? TrackingNumber, string? PaymentDate,
+    string? Description, bool Gateway = false);
 
 // One subscription coming up for renewal, as the reminder worker needs it.
 public sealed record RenewalReminder(int UserId, string Email, string OrderCode, string ExpiresFa);

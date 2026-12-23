@@ -412,6 +412,7 @@ ON CONFLICT(Name) DO UPDATE SET Value = Value + 1;", new { name }, tx);
     // ── Singletons (settings blobs) ───────────────────────────────────────────────────────────────────
     private const string PricingKey = "pricing";
     private const string PaymentKey = "payment";
+    private const string ResidKey = "resid";
 
     private T GetSingleton<T>(string key) where T : new()
     {
@@ -444,6 +445,31 @@ ON CONFLICT(Key) DO UPDATE SET DataJson = excluded.DataJson;",
     {
         using var conn = OpenConnection();
         WriteSingleton(conn, null, PricingKey, settings);
+    }
+
+    // The gateway's credentials, decrypted on the way out so callers hold the real secret and never a
+    // ciphertext they would go on to sign with.
+    public ResidSettings GetResidSettings()
+    {
+        var r = GetSingleton<ResidSettings>(ResidKey);
+        r.ApiSecret = SensitiveField.Reveal(r.ApiSecret ?? "");
+        r.WebhookSecret = SensitiveField.Reveal(r.WebhookSecret ?? "");
+        return r;
+    }
+
+    // Blank secret = keep the stored one, the same rule the mail and bot settings follow: the panel never
+    // receives a secret, so it cannot send one back, and saving the form must not wipe what it never saw.
+    public void UpdateResidSettings(ResidSettings settings)
+    {
+        using var conn = OpenConnection();
+        var current = ReadSingletonNoTx<ResidSettings>(conn, ResidKey);
+        var apiSecret = (settings.ApiSecret ?? "").Trim();
+        var webhookSecret = (settings.WebhookSecret ?? "").Trim();
+        settings.ApiSecret = apiSecret.Length == 0 ? current.ApiSecret : SensitiveField.Protect(apiSecret);
+        settings.WebhookSecret = webhookSecret.Length == 0 ? current.WebhookSecret : SensitiveField.Protect(webhookSecret);
+        settings.BaseUrl = ResidRules.NormalizeBaseUrl(settings.BaseUrl);
+        settings.TtlSeconds = ResidRules.ClampTtl(settings.TtlSeconds);
+        WriteSingleton(conn, null, ResidKey, settings);
     }
 
     public void UpdatePaymentSettings(PaymentSettings settings)

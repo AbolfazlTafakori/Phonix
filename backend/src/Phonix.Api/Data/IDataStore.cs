@@ -348,6 +348,12 @@ public interface IDataStore
     bool UpdatePaymentMethod(PaymentMethod m);
     bool DeletePaymentMethod(int id);
     PaymentSettings GetPaymentSettings();
+    // The automatic card-to-card gateway: its credentials (decrypted on read), and the payments waiting on it.
+    ResidSettings GetResidSettings();
+    void UpdateResidSettings(ResidSettings settings);
+    Transaction? AttachGatewayLink(int id, string provider, ResidLink link);
+    bool SetGatewayStatus(int id, string status);
+    IReadOnlyList<Transaction> GetPendingGatewayTransactions(string provider);
     void UpdatePaymentSettings(PaymentSettings s);
 
     // ── Finance: transactions + withdrawals ─────────────────────────────────────────────────────────

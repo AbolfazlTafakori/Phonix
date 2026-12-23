@@ -255,12 +255,18 @@ public sealed partial class SqliteDataStore
                 sourceCard = cardJson is null ? null : Deserialize<BankCard>(cardJson);
                 if (sourceCard is null || sourceCard.UserId != buyer.Id || sourceCard.Status != BankCardStatus.Approved)
                     return new PlaceOrderResult(null, "کارت انتخاب‌شده معتبر یا تأییدشده نیست.");
-                if (string.IsNullOrWhiteSpace(payment.TrackingNumber))
-                    return new PlaceOrderResult(null, "شماره پیگیری واریز را وارد کنید.");
-                if (string.IsNullOrWhiteSpace(payment.PaymentDate))
-                    return new PlaceOrderResult(null, "تاریخ پرداخت را وارد کنید.");
-                if (paymentSettings.RequireReceipt && string.IsNullOrWhiteSpace(payment.ReceiptUrl))
-                    return new PlaceOrderResult(null, "رسید پرداخت مبلغ باقیمانده را بارگذاری کنید.");
+                // Through the gateway the money has not moved yet, so there is nothing to prove: no tracking
+                // number, no date, no receipt. The card still has to be theirs and approved — the gateway
+                // confirms a transfer, it does not vouch for who owns the account it came from.
+                if (!payment.Gateway)
+                {
+                    if (string.IsNullOrWhiteSpace(payment.TrackingNumber))
+                        return new PlaceOrderResult(null, "شماره پیگیری واریز را وارد کنید.");
+                    if (string.IsNullOrWhiteSpace(payment.PaymentDate))
+                        return new PlaceOrderResult(null, "تاریخ پرداخت را وارد کنید.");
+                    if (paymentSettings.RequireReceipt && string.IsNullOrWhiteSpace(payment.ReceiptUrl))
+                        return new PlaceOrderResult(null, "رسید پرداخت مبلغ باقیمانده را بارگذاری کنید.");
+                }
             }
             if (bot is not null && remainder > 0)
             {
@@ -364,8 +370,9 @@ SELECT last_insert_rowid();",
                     ReceiptUrl = string.IsNullOrWhiteSpace(payment!.ReceiptUrl) ? null : payment.ReceiptUrl.Trim(),
                     SourceCard = sourceCard.CardNumber, SourceHolder = sourceCard.HolderName,
                     DestinationCard = destMethod?.Value, DestinationHolder = destMethod?.Holder,
-                    TrackingNumber = payment.TrackingNumber!.Trim(),
-                    PaymentDate = payment.PaymentDate!.Trim(),
+                    TrackingNumber = (payment.TrackingNumber ?? "").Trim(),
+                    PaymentDate = (payment.PaymentDate ?? "").Trim(),
+                    GatewayProvider = payment.Gateway ? "resid" : null,
                     Description = string.IsNullOrWhiteSpace(payment.Description) ? null : payment.Description.Trim(),
                     OrderCode = order.Code, Date = Today(),
                 });

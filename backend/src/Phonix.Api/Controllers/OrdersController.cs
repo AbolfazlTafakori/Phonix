@@ -19,7 +19,7 @@ public record UnitInputDto(List<CustomerInputDto>? Inputs, string? Note);
 public record OrderLineInput(int ProductId, int Quantity, int? PlanId, List<UnitInputDto>? Units = null, List<CustomerInputDto>? Inputs = null, string? Note = null, string? RenewToken = null);
 // `PriceLockToken` is the signed quote the buyer was holding when they committed to paying (see IPriceLock).
 // Absent on any flow that never quoted one; the catalogue's current price is then used, as before.
-public record PlaceOrderInput(List<OrderLineInput> Items, string PaymentMethod, bool FromWallet, string? DiscountCode, int? PaymentMethodId, int? CardId, string? ReceiptUrl, string? TrackingNumber, string? PaymentDate, string? Description, string? PriceLockToken = null);
+public record PlaceOrderInput(List<OrderLineInput> Items, string PaymentMethod, bool FromWallet, string? DiscountCode, int? PaymentMethodId, int? CardId, string? ReceiptUrl, string? TrackingNumber, string? PaymentDate, string? Description, string? PriceLockToken = null, bool Gateway = false);
 // One basket line to quote, and what the quote says it costs per unit.
 public record PriceLockLineInput(int ProductId, int? PlanId);
 public record PriceLockInput(List<PriceLockLineInput> Items);
@@ -332,7 +332,8 @@ public class OrdersController : ControllerBase
             input.FromWallet,
             input.DiscountCode,
             input.PaymentMethodId,
-            new RemainderPayment(input.CardId, input.ReceiptUrl, input.TrackingNumber, input.PaymentDate, input.Description),
+            new RemainderPayment(input.CardId, input.ReceiptUrl, input.TrackingNumber, input.PaymentDate, input.Description,
+                Gateway: input.Gateway && _store.GetResidSettings() is { Enabled: true, ForOrders: true }),
             customerCheckout: true,
             lineInfo: lineInfo,
             lockedPrices: locked);

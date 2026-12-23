@@ -118,6 +118,56 @@ SELECT last_insert_rowid();",
     }
     public Transaction AddTransaction(Transaction t) => WriteTx((conn, tx) => InsertTransaction(conn, tx, t));
 
+    // Writes the reserved link onto the payment it belongs to. Only a transaction still waiting may take
+    // one: a payment already decided must never grow a live payment link, which would invite a second
+    // transfer for something already settled.
+    public Transaction? AttachGatewayLink(int id, string provider, ResidLink link) =>
+        WriteTx<Transaction?>((conn, tx) =>
+        {
+            var json = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Transactions WHERE Id=@id", new { id }, tx);
+            if (json is null) return null;
+            var t = Deserialize<Transaction>(json)!;
+            if (t.Status != TxStatus.Pending) return null;
+            t.GatewayProvider = provider;
+            t.GatewayLinkId = link.Id;
+            t.GatewayUrl = link.Url;
+            t.GatewayAmountRial = link.TotalRial;
+            t.GatewayExpiresAtUtc = link.ExpiresAtUtc;
+            t.GatewayStatus = "pending";
+            var updated = Serialize(t);
+            conn.Execute("UPDATE Transactions SET DataJson=@d WHERE Id=@id", new { d = updated, id }, tx);
+            AppendOutbox(conn, tx, "Transactions", id, SyncOp.Upsert, updated);
+            return t;
+        });
+
+    // What the gateway last said about a link, recorded even when it changes nothing here — an expired or
+    // cancelled link is why the customer is looking at a page that will not confirm, and staff deserve to
+    // see that rather than guess.
+    public bool SetGatewayStatus(int id, string status) =>
+        WriteTx((conn, tx) =>
+        {
+            var json = conn.QueryFirstOrDefault<string>("SELECT DataJson FROM Transactions WHERE Id=@id", new { id }, tx);
+            if (json is null) return false;
+            var t = Deserialize<Transaction>(json)!;
+            if (t.GatewayStatus == status) return false;
+            t.GatewayStatus = status;
+            var updated = Serialize(t);
+            conn.Execute("UPDATE Transactions SET DataJson=@d WHERE Id=@id", new { d = updated, id }, tx);
+            AppendOutbox(conn, tx, "Transactions", id, SyncOp.Upsert, updated);
+            return true;
+        });
+
+    // Payments still waiting on the gateway, newest first. Used to find the payment a webhook refers to and
+    // by the sweep that re-asks the gateway about links whose confirmation never reached us.
+    public IReadOnlyList<Transaction> GetPendingGatewayTransactions(string provider)
+    {
+        using var conn = OpenConnection();
+        return conn.Query<string>("SELECT DataJson FROM Transactions WHERE Status=@s ORDER BY Id DESC", new { s = (int)TxStatus.Pending })
+            .Select(j => Deserialize<Transaction>(j)!)
+            .Where(t => string.Equals(t.GatewayProvider, provider, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+    }
+
     public bool SetTransactionStatus(int id, TxStatus status, string via, string? note) =>
         WriteTx((conn, tx) =>
         {

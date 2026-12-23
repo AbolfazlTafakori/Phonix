@@ -76,4 +76,15 @@ public class Transaction
     public int? TelegramMessageId { get; set; }
     public string Date { get; set; } = "";
     public string? Note { get; set; }
+
+    // ── Automatic card-to-card gateway (Resid) ──────────────────────────────────────────────────────
+    // Set when this payment is being collected through the gateway instead of a receipt the buyer uploads.
+    // The link is reserved AFTER the transaction exists, because the gateway watches for an exact Rial
+    // figure and that figure has to be tied to something: this transaction's code is what comes back.
+    public string? GatewayProvider { get; set; }   // "resid"; null = the ordinary manual receipt path
+    public string? GatewayLinkId { get; set; }
+    public string? GatewayUrl { get; set; }
+    public long GatewayAmountRial { get; set; }    // the unique figure the buyer must transfer, to the Rial
+    public DateTime? GatewayExpiresAtUtc { get; set; }
+    public string? GatewayStatus { get; set; }     // pending / paid / paid_review / expired / cancelled
 }
