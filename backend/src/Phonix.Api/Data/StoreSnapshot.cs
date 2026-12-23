@@ -38,6 +38,10 @@ public class StoreSnapshot
     public SiteContent SiteContent { get; set; } = new();
     public AdvancedSettings AdvancedSettings { get; set; } = new();
     public PaymentSettings PaymentSettings { get; set; } = new();
+    // The automatic gateway's configuration. Nullable because every backup taken before the gateway existed
+    // has no such field, and restoring one of those must leave whatever is configured now alone rather than
+    // overwriting it with an empty, disabled gateway. Its secrets stay encrypted in here.
+    public ResidSettings? Resid { get; set; }
     public EmailSettings EmailSettings { get; set; } = new();
     public TelegramSettings TelegramSettings { get; set; } = new();
     // The mailbox (IMAP/SMTP) the panel reads support mail from — separate from EmailSettings, which is the

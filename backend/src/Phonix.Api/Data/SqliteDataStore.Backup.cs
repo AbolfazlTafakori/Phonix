@@ -82,6 +82,9 @@ public sealed partial class SqliteDataStore
             SiteContent = GetSiteContent(),
             AdvancedSettings = GetAdvancedSettings(),
             PaymentSettings = GetPaymentSettings(),
+            // Read raw, NOT through GetResidSettings: that decrypts the keys, and a backup file is a thing
+            // that gets copied around. They travel encrypted and are restored exactly as they left.
+            Resid = GetSingleton<ResidSettings>(ResidKey),
             EmailSettings = GetEmailSettings(),
             TelegramSettings = GetTelegramSettings(),
             MailboxSettings = GetMailboxSettings(),
@@ -192,6 +195,7 @@ DELETE FROM Conversations; DELETE FROM SeatSubmissions; DELETE FROM Counters;", 
             // singletons / settings
             WriteSingleton(conn, tx, PricingKey, s.Settings);
             WriteSingleton(conn, tx, PaymentKey, s.PaymentSettings);
+            if (s.Resid is not null) WriteSingleton(conn, tx, ResidKey, s.Resid);
             WriteSingleton(conn, tx, SiteContentKey, s.SiteContent);
             WriteSingleton(conn, tx, AdvancedKey, s.AdvancedSettings);
             WriteSingleton(conn, tx, EmailKey, s.EmailSettings);
@@ -250,6 +254,7 @@ DELETE FROM Conversations; DELETE FROM SeatSubmissions; DELETE FROM Counters;", 
                 s.Transactions = GetTransactions().ToList();
                 s.PaymentMethods = GetPaymentMethods().ToList();
                 s.PaymentSettings = GetPaymentSettings();
+                s.Resid = GetSingleton<ResidSettings>(ResidKey);
                 s.SeatSubmissions = GetSeatSubmissions().ToList();
                 break;
             case BackupSection.Support:

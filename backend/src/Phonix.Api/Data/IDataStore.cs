@@ -354,6 +354,7 @@ public interface IDataStore
     Transaction? AttachGatewayLink(int id, string provider, ResidLink link);
     bool SetGatewayStatus(int id, string status);
     IReadOnlyList<Transaction> GetPendingGatewayTransactions(string provider);
+    Transaction? GetTransactionByCode(string code);
     void UpdatePaymentSettings(PaymentSettings s);
 
     // ── Finance: transactions + withdrawals ─────────────────────────────────────────────────────────

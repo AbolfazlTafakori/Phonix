@@ -1710,6 +1710,10 @@ export type Transaction = {
   approvedVia: string | null;
   date: string;
   note: string | null;
+  // Set when this payment is being collected through the automatic gateway rather than a receipt.
+  orderCode?: string | null;
+  gatewayProvider?: string | null;
+  gatewayStatus?: string | null;
 };
 
 export type Notification = {

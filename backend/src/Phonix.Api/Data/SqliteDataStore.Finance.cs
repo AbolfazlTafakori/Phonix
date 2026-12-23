@@ -157,15 +157,33 @@ SELECT last_insert_rowid();",
             return true;
         });
 
-    // Payments still waiting on the gateway, newest first. Used to find the payment a webhook refers to and
-    // by the sweep that re-asks the gateway about links whose confirmation never reached us.
+    // Payments still waiting on the gateway, newest first, for the sweep that re-asks about links whose
+    // confirmation never reached us. The provider is matched in SQL first: on a shop with a long history
+    // this runs every minute, and deserializing every pending payment to throw nearly all of them away
+    // would be a steady, pointless cost. The match in C# still decides — the SQL one only narrows.
     public IReadOnlyList<Transaction> GetPendingGatewayTransactions(string provider)
     {
         using var conn = OpenConnection();
-        return conn.Query<string>("SELECT DataJson FROM Transactions WHERE Status=@s ORDER BY Id DESC", new { s = (int)TxStatus.Pending })
+        return conn.Query<string>(
+                "SELECT DataJson FROM Transactions WHERE Status=@s AND DataJson LIKE @like ORDER BY Id DESC",
+                new { s = (int)TxStatus.Pending, like = $"%\"GatewayProvider\":\"{provider}\"%" })
             .Select(j => Deserialize<Transaction>(j)!)
             .Where(t => string.Equals(t.GatewayProvider, provider, StringComparison.OrdinalIgnoreCase))
             .ToList();
+    }
+
+    // One payment by its code. The gateway names a payment by the code it was given, and that arrives on a
+    // public endpoint, so this has to be a single indexed-ish lookup rather than a scan of the whole table.
+    public Transaction? GetTransactionByCode(string code)
+    {
+        if (string.IsNullOrWhiteSpace(code)) return null;
+        using var conn = OpenConnection();
+        var json = conn.QueryFirstOrDefault<string>(
+            "SELECT DataJson FROM Transactions WHERE DataJson LIKE @like ORDER BY Id DESC LIMIT 1",
+            new { like = $"%\"Code\":\"{code.Trim()}\"%" });
+        var t = json is null ? null : Deserialize<Transaction>(json);
+        // The LIKE is a prefilter on text, not a key: only an exact match on the field itself counts.
+        return t is not null && string.Equals(t.Code, code.Trim(), StringComparison.OrdinalIgnoreCase) ? t : null;
     }
 
     public bool SetTransactionStatus(int id, TxStatus status, string via, string? note) =>

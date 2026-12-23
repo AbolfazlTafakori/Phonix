@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Phonix.Api.Data;
+using Phonix.Api.Models;
 using Xunit;
 
 namespace Phonix.Api.Tests;
@@ -143,6 +144,138 @@ public class ResidAccessTests : IClassFixture<PhonixAppFactory>
     }
 
     private record Login(string? Token);
+}
+
+// What the pre-push review turned up, kept so it cannot come back.
+public class ResidSafetyNetTests
+{
+    // The receipt bot posts «تأیید / رد» buttons, and with no receipt image it falls back to a TEXT message
+    // carrying the same buttons — so a gateway payment reaching it would put a one-tap "approve" in the
+    // admin chat against money nobody has sent. OrdersController keys that decision off GatewayProvider,
+    // so what matters is that the payment PlaceOrder files actually carries it.
+    [Fact]
+    public void An_order_paid_through_the_gateway_files_a_payment_marked_as_the_gateways()
+    {
+        var store = TestStore.Create();
+        var buyer = store.RegisterUser(new AppUser { Name = "G", Username = "gwbuyer", Password = "x", Email = "g@example.com", EmailVerified = true, VerificationLevel = 3 });
+        var card = store.AddCard(buyer.Id, "6037991234567893", "نگار شریفی", "/uploads/c.png").Card!;
+        store.SetCardStatus(card.Id, BankCardStatus.Approved, null);
+        var method = store.AddPaymentMethod(new PaymentMethod { Type = PaymentType.Gateway, Title = "درگاه", Value = "resid", IsActive = true });
+        var product = store.AddProduct(new Product { Name = "P", CategoryId = 1, Price = 50_000, Stock = 5, IsActive = true });
+
+        var result = store.PlaceOrder(buyer, new[] { (product.Id, 1, (int?)null) }, "درگاه", false, null, method.Id,
+            new RemainderPayment(card.Id, null, null, null, null, Gateway: true), customerCheckout: true);
+
+        Assert.Null(result.Error);
+        var payment = store.GetUserTransactions(buyer.Id).Single(t => t.Type == TxTypes.OrderPayment);
+        Assert.Equal("resid", payment.GatewayProvider);
+        Assert.Equal(TxStatus.Pending, payment.Status);
+        // And it carries none of the proof the manual path demands, because none of it exists yet.
+        Assert.Equal("", payment.TrackingNumber);
+        Assert.Null(payment.ReceiptUrl);
+    }
+
+    [Fact]
+    public void An_ordinary_card_to_card_order_still_files_a_payment_the_bot_may_show()
+    {
+        var store = TestStore.Create();
+        var buyer = store.RegisterUser(new AppUser { Name = "M", Username = "manualbuyer", Password = "x", Email = "m@example.com", EmailVerified = true, VerificationLevel = 3 });
+        var card = store.AddCard(buyer.Id, "6037991234567893", "نگار شریفی", "/uploads/c.png").Card!;
+        store.SetCardStatus(card.Id, BankCardStatus.Approved, null);
+        var method = store.AddPaymentMethod(new PaymentMethod { Type = PaymentType.Card, Title = "کارت", Value = "6037", IsActive = true });
+        var product = store.AddProduct(new Product { Name = "P", CategoryId = 1, Price = 50_000, Stock = 5, IsActive = true });
+
+        var result = store.PlaceOrder(buyer, new[] { (product.Id, 1, (int?)null) }, "کارت", false, null, method.Id,
+            // Receipt and all: the manual path's demands are exactly as they were before the gateway existed.
+            new RemainderPayment(card.Id, "receipt-1", "123456", "1405/10/02", null), customerCheckout: true);
+
+        Assert.Null(result.Error);
+        var payment = store.GetUserTransactions(buyer.Id).Single(t => t.Type == TxTypes.OrderPayment);
+        Assert.Null(payment.GatewayProvider);   // nothing changed for the path the shop has always used
+        Assert.Equal("123456", payment.TrackingNumber);
+    }
+
+    [Fact]
+    public void A_payment_is_found_by_its_code_without_reading_the_whole_table()
+    {
+        var store = TestStore.Create();
+        var user = store.RegisterUser(new AppUser { Name = "A", Username = "codeuser", Password = "x", Email = "c@example.com" });
+        var tx = store.AddTransaction(new Transaction { UserId = user.Id, Type = TxTypes.WalletTopUp, Amount = 1000 });
+
+        Assert.Equal(tx.Id, store.GetTransactionByCode(tx.Code)!.Id);
+        Assert.Equal(tx.Id, store.GetTransactionByCode(tx.Code.ToLowerInvariant())!.Id);
+        // A code that merely looks like a prefix of a real one must not match it.
+        Assert.Null(store.GetTransactionByCode(tx.Code[..^1]));
+        Assert.Null(store.GetTransactionByCode("TX-does-not-exist"));
+        Assert.Null(store.GetTransactionByCode(""));
+    }
+
+    [Fact]
+    public void The_sweep_sees_a_gateway_payment_and_ignores_the_rest()
+    {
+        var store = TestStore.Create();
+        var user = store.RegisterUser(new AppUser { Name = "B", Username = "sweepuser", Password = "x", Email = "s@example.com" });
+        store.AddTransaction(new Transaction { UserId = user.Id, Type = TxTypes.WalletTopUp, Amount = 1000 });
+        var viaGateway = store.AddTransaction(new Transaction
+        {
+            UserId = user.Id, Type = TxTypes.WalletTopUp, Amount = 2000, GatewayProvider = "resid",
+        });
+
+        var found = store.GetPendingGatewayTransactions("resid");
+        Assert.Single(found);
+        Assert.Equal(viaGateway.Id, found[0].Id);
+        Assert.Empty(store.GetPendingGatewayTransactions("someone-else"));
+    }
+
+    [Fact]
+    public void A_link_is_only_attached_to_a_payment_still_waiting()
+    {
+        var store = TestStore.Create();
+        var user = store.RegisterUser(new AppUser { Name = "C", Username = "linkuser", Password = "x", Email = "l@example.com" });
+        var tx = store.AddTransaction(new Transaction { UserId = user.Id, Type = TxTypes.WalletTopUp, Amount = 1000, GatewayProvider = "resid" });
+        var link = new ResidLink("pl_1", "https://pay.example.ir/pl_1", 10_000, DateTime.UtcNow.AddMinutes(15), null);
+
+        Assert.NotNull(store.AttachGatewayLink(tx.Id, "resid", link));
+        store.DecideTransaction(tx.Id, TxStatus.Approved, "test", null, "test");
+        // Settled: a live payment link must never be hung on it again, or the customer would be invited to
+        // transfer money for something already paid for.
+        Assert.Null(store.AttachGatewayLink(tx.Id, "resid", link));
+    }
+
+    [Fact]
+    public void The_gateway_settings_survive_a_backup_and_restore_still_encrypted()
+    {
+        var store = TestStore.Create();
+        store.UpdateResidSettings(new ResidSettings
+        {
+            Enabled = true, BaseUrl = "https://pay.example.ir", ApiId = "api_1",
+            ApiSecret = "sk_backup_secret", WebhookSecret = "whsec_backup_secret", PaymentMethodId = 7,
+        });
+
+        var json = store.SerializeSnapshot();
+        Assert.DoesNotContain("sk_backup_secret", json);
+
+        var restored = TestStore.Create();
+        restored.LoadSnapshot(restored.DeserializeSnapshot(json)!);
+        var live = restored.GetResidSettings();
+        Assert.True(live.Enabled);
+        Assert.Equal(7, live.PaymentMethodId);
+        Assert.Equal("sk_backup_secret", live.ApiSecret);
+        Assert.Equal("whsec_backup_secret", live.WebhookSecret);
+    }
+
+    [Fact]
+    public void A_backup_from_before_the_gateway_existed_leaves_todays_settings_alone()
+    {
+        var store = TestStore.Create();
+        store.UpdateResidSettings(new ResidSettings { Enabled = true, BaseUrl = "https://pay.example.ir", ApiId = "keep_me" });
+
+        var old = store.DeserializeSnapshot(store.SerializeSnapshot())!;
+        old.Resid = null;   // what every backup taken before this feature looks like
+        store.LoadSnapshot(old);
+
+        Assert.Equal("keep_me", store.GetResidSettings().ApiId);
+    }
 }
 
 // The credentials themselves: what is written to disk, and what a blank field on the form means.

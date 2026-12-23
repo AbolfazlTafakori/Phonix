@@ -68,7 +68,7 @@ public sealed class ResidReconcileWorker : BackgroundService
             if (!decision.Applied) continue;
 
             _logger.LogInformation("Resid reconcile confirmed {Code}: the webhook never reached us", tx.Code);
-            var fresh = store.GetTransactions().FirstOrDefault(t => t.Id == tx.Id) ?? tx;
+            var fresh = store.GetTransaction(tx.Id) ?? tx;
             _ = mailer.TransactionDecidedAsync(fresh);
         }
     }

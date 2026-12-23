@@ -107,6 +107,21 @@ export default function WalletPage() {
       .catch(() => setGatewayOn(false));
   }, []);
 
+  const [resuming, setResuming] = useState<number | null>(null);
+
+  // Back to the gateway for a deposit that was never paid. The server hands back the link already open when
+  // there is one, so this never reserves a second amount for the same deposit.
+  async function resume(id: number) {
+    setResuming(id);
+    try {
+      const link = await api.resid.start(id);
+      window.location.href = link.url;
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : "ورود به درگاه ممکن نشد." });
+      setResuming(null);
+    }
+  }
+
   async function charge() {
     if (amountValue <= 0) return setNote({ ok: false, text: "مبلغ معتبر وارد کنید." });
     if (minCharge > 0 && amountValue < minCharge) return setNote({ ok: false, text: `حداقل مبلغ شارژ ${formatToman(minCharge)} است.` });
@@ -351,7 +366,19 @@ export default function WalletPage() {
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
-                  {t.status === "Pending" && (
+                  {/* A deposit left half-finished at the gateway — the tab was closed, the redirect failed.
+                      Without this the money has nowhere to go and the row just sits there for ever. */}
+                  {t.status === "Pending" && t.gatewayProvider && (
+                    <button
+                      onClick={() => resume(t.id)}
+                      disabled={resuming === t.id}
+                      className="rounded-lg px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-60"
+                      style={{ background: "var(--ac-btn)" }}
+                    >
+                      {resuming === t.id ? "در حال اتصال..." : "ادامه‌ی پرداخت"}
+                    </button>
+                  )}
+                  {t.status === "Pending" && !t.gatewayProvider && (
                     <span className="rounded-lg bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-700">در انتظار تأیید</span>
                   )}
                   <span className={`text-sm font-bold ${t.amount >= 0 ? "text-emerald-600" : "text-rose-600"}`}>

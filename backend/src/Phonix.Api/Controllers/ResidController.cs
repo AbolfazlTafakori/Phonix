@@ -29,6 +29,9 @@ public class ResidController : ControllerBase
 {
     public const string Provider = "resid";
 
+    // How many payment links one customer may have open at once. See Start for why there is a ceiling.
+    private const int MaxLiveLinksPerCustomer = 3;
+
     private readonly IDataStore _store;
     private readonly IResidGateway _gateway;
     private readonly IUserMailer _mailer;
@@ -85,7 +88,7 @@ public class ResidController : ControllerBase
         var settings = _store.GetResidSettings();
         if (!settings.Enabled) return BadRequest("درگاه پرداخت خودکار در حال حاضر فعال نیست.");
 
-        var tx = _store.GetTransactions().FirstOrDefault(t => t.Id == transactionId);
+        var tx = _store.GetTransaction(transactionId);
         if (tx is null || tx.UserId != userId) return NotFound();
         if (tx.Status != TxStatus.Pending) return BadRequest("این پرداخت قبلاً تعیین تکلیف شده است.");
         if (tx.Type == TxTypes.OrderPayment && !settings.ForOrders) return BadRequest("پرداخت سفارش از این درگاه فعال نیست.");
@@ -102,6 +105,17 @@ public class ResidController : ControllerBase
         if (tx.GatewayUrl is { Length: > 0 } existing && tx.GatewayStatus == "pending"
             && tx.GatewayExpiresAtUtc is DateTime until && until > DateTime.UtcNow.AddSeconds(30))
             return new ResidStartDto(tx.Id, existing, tx.GatewayAmountRial, ResidRules.RialToToman(tx.GatewayAmountRial), until, null);
+
+        // Every link reserves a Rial figure nobody else may use until it expires, and the gateway has a
+        // finite range of them: a customer filing payment after payment and opening a link for each could
+        // exhaust it and stop the shop collecting from anyone. A handful of live links each is plenty for
+        // anyone paying honestly — the rest wait until these expire or settle.
+        var live = _store.GetUserTransactions(userId).Count(t =>
+            t.Status == TxStatus.Pending && t.Id != tx.Id
+            && t.GatewayProvider is not null && t.GatewayStatus == "pending"
+            && t.GatewayExpiresAtUtc is DateTime e && e > DateTime.UtcNow);
+        if (live >= MaxLiveLinksPerCustomer)
+            return BadRequest("چند پرداخت باز دارید. یکی از آن‌ها را کامل کنید یا تا پایان مهلتش صبر کنید.");
 
         var link = await _gateway.CreateLinkAsync(amount, tx.Code, $"{FrontendUrl}/account/payment/return");
         if (link is null) return StatusCode(502, "ارتباط با درگاه پرداخت برقرار نشد. کمی بعد دوباره تلاش کنید یا رسید را دستی ثبت کنید.");
@@ -121,9 +135,8 @@ public class ResidController : ControllerBase
     public async Task<ActionResult<ResidPaymentStatusDto>> StatusByCode(string code)
     {
         if (this.CurrentUserId() is not int userId) return Unauthorized();
-        var tx = _store.GetUserTransactions(userId)
-            .FirstOrDefault(t => string.Equals(t.Code, code, StringComparison.OrdinalIgnoreCase));
-        return tx is null ? NotFound() : await Status(tx.Id);
+        var tx = _store.GetTransactionByCode(code);
+        return tx is null || tx.UserId != userId ? NotFound() : await Status(tx.Id);
     }
 
     [Authorize]
@@ -131,7 +144,7 @@ public class ResidController : ControllerBase
     public async Task<ActionResult<ResidPaymentStatusDto>> Status(int transactionId)
     {
         if (this.CurrentUserId() is not int userId) return Unauthorized();
-        var tx = _store.GetTransactions().FirstOrDefault(t => t.Id == transactionId);
+        var tx = _store.GetTransaction(transactionId);
         if (tx is null || tx.UserId != userId) return NotFound();
 
         if (tx.Status == TxStatus.Pending && tx.GatewayLinkId is { Length: > 0 } linkId)
@@ -140,7 +153,7 @@ public class ResidController : ControllerBase
             if (live is not null) Apply(tx, live.Status, "پیگیری وضعیت درگاه");
         }
 
-        var now = _store.GetTransactions().FirstOrDefault(t => t.Id == transactionId) ?? tx;
+        var now = _store.GetTransaction(transactionId) ?? tx;
         return new ResidPaymentStatusDto(now.Id, now.Status.ToString(), now.GatewayStatus, now.GatewayUrl,
             now.GatewayAmountRial, now.GatewayExpiresAtUtc);
     }
@@ -186,7 +199,7 @@ public class ResidController : ControllerBase
         // payment behind it, and anything we refuse here it would retry for a day for no reason.
         if (string.IsNullOrWhiteSpace(orderRef)) return Ok(new { received = true });
 
-        var tx = _store.GetTransactions().FirstOrDefault(t => string.Equals(t.Code, orderRef, StringComparison.OrdinalIgnoreCase));
+        var tx = _store.GetTransactionByCode(orderRef);
         if (tx is null)
         {
             _logger.LogWarning("Resid webhook for unknown payment {OrderRef} ({Event})", orderRef, eventName);
@@ -225,7 +238,7 @@ public class ResidController : ControllerBase
         // The in-site notification is written by the decision itself; the mail is not, and a payment that
         // settles while the buyer is in their banking app is exactly the moment they want telling.
         if (tx.Type == TxTypes.WalletTopUp || tx.Type == TxTypes.OrderPayment)
-            _ = _mailer.TransactionDecidedAsync(_store.GetTransactions().FirstOrDefault(t => t.Id == tx.Id) ?? tx);
+            _ = _mailer.TransactionDecidedAsync(_store.GetTransaction(tx.Id) ?? tx);
     }
 }
 

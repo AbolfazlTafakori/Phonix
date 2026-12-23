@@ -33,9 +33,26 @@ export default function OrdersPage() {
   // looks — a service with a closed seat is greyed out before anything is opened — and the reason replaces the
   // account details once it is.
   const [revocations, setRevocations] = useState<SeatRevocation[]>([]);
+  // Orders whose unpaid remainder is sitting on the automatic gateway, so the buyer can go back and finish
+  // paying instead of being stranded with an order they cannot pay for.
+  const [gatewayOrders, setGatewayOrders] = useState<Set<string>>(new Set());
+  const [resuming, setResuming] = useState<string | null>(null);
   // How-to guides for the products this customer has paid for (the server only returns those).
   const [tutorials, setTutorials] = useState<Tutorial[]>([]);
   const tutorialsFor = (productId: number) => tutorials.filter((t) => t.productIds.includes(productId));
+
+  // Back to the gateway for an order whose payment was never finished. The server hands back the link that
+  // is already open when there is one, so this never reserves a second amount for the same order.
+  async function resumePayment(code: string) {
+    setResuming(code);
+    try {
+      const link = await api.resid.startForOrder(code);
+      window.location.href = link.url;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "ورود به درگاه ممکن نشد. کمی بعد دوباره تلاش کنید.");
+      setResuming(null);
+    }
+  }
 
   useEffect(() => {
     if (!user) return;
@@ -52,6 +69,19 @@ export default function OrdersPage() {
           api.tutorials.mine().then(setTutorials).catch(() => {}),
           // Same here: without it nothing is marked closed, but the orders page still works.
           api.seatInfo.myRevocations().then(setRevocations).catch(() => {}),
+          // And here: without it the «ادامه‌ی پرداخت» button simply does not appear.
+          api.account
+            .transactions()
+            .then((txs) =>
+              setGatewayOrders(
+                new Set(
+                  txs
+                    .filter((t) => t.status === "Pending" && t.gatewayProvider && t.orderCode)
+                    .map((t) => t.orderCode as string),
+                ),
+              ),
+            )
+            .catch(() => {}),
         ]);
         setOrders(list);
         setError("");
@@ -247,6 +277,18 @@ export default function OrdersPage() {
                           <span className="rounded-xl bg-amber-100 px-4 py-2 text-sm font-bold text-amber-700">
                             در انتظار تأیید پرداخت ({formatToman(o.total - o.walletPaid)})
                           </span>
+                        )}
+                        {/* The way back to a gateway payment the buyer never finished — the tab was closed,
+                            the redirect failed, the link ran out. Without this they would have to place the
+                            order again, and the first one would sit there holding stock nobody paid for. */}
+                        {o.status === "PendingApproval" && o.total - o.walletPaid > 0 && gatewayOrders.has(o.code) && (
+                          <button
+                            onClick={() => resumePayment(o.code)}
+                            disabled={resuming === o.code}
+                            className="rounded-xl bg-gradient-to-l from-[#ff7a2e] to-[#f0392c] px-4 py-2 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-60"
+                          >
+                            {resuming === o.code ? "در حال اتصال..." : "ادامه‌ی پرداخت"}
+                          </button>
                         )}
                         <a
                           href={`/invoice?id=${o.id}`}

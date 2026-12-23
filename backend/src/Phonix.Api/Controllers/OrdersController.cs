@@ -325,6 +325,9 @@ public class OrdersController : ControllerBase
         // pays, which is the only safe way for the number to change.
         var locked = _priceLock.Resolve(input.PriceLockToken, user.Id);
 
+        var resid = _store.GetResidSettings();
+        var residForOrders = resid is { Enabled: true, ForOrders: true } && resid.PaymentMethodId > 0;
+
         var result = _store.PlaceOrder(
             user,
             mergedLines.Select(i => (i.ProductId, i.Quantity, i.PlanId)),
@@ -333,7 +336,10 @@ public class OrdersController : ControllerBase
             input.DiscountCode,
             input.PaymentMethodId,
             new RemainderPayment(input.CardId, input.ReceiptUrl, input.TrackingNumber, input.PaymentDate, input.Description,
-                Gateway: input.Gateway && _store.GetResidSettings() is { Enabled: true, ForOrders: true }),
+                // The gateway path files an order with no receipt behind it, so it is allowed ONLY for the
+                // payment method the shop has actually tied to the gateway. Otherwise anyone could send this
+                // flag with any method and place receipt-less orders at will, holding stock they never paid for.
+                Gateway: input.Gateway && residForOrders && input.PaymentMethodId == resid.PaymentMethodId),
             customerCheckout: true,
             lineInfo: lineInfo,
             lockedPrices: locked);
@@ -351,7 +357,11 @@ public class OrdersController : ControllerBase
         // (no-op unless the receipt bot is enabled). Fire-and-forget: checkout never waits on Telegram.
         var payTx = _store.GetUserTransactions(order.UserId)
             .FirstOrDefault(t => t.OrderCode == order.Code && t.Type == TxTypes.OrderPayment && t.Status == TxStatus.Pending);
-        if (payTx is not null) _ = _receiptBot.NotifyDepositAsync(payTx, CancellationToken.None);
+        // NOT for a gateway payment. There is no receipt to look at — the buyer has not transferred anything
+        // yet — and posting it would put «تأیید / رد» buttons in the admin chat against a payment nobody has
+        // made. One tap would deliver the order for free. The gateway's own confirmation files it instead.
+        if (payTx is not null && payTx.GatewayProvider is null)
+            _ = _receiptBot.NotifyDepositAsync(payTx, CancellationToken.None);
 
         // The customer's own copy of the order. Fire-and-forget for the same reason: checkout must not fail
         // because SMTP is slow or down.

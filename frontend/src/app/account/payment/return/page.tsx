@@ -18,6 +18,8 @@ export default function PaymentReturnPage() {
 }
 
 function Return() {
+  // Twenty asks, five seconds apart: about a minute and a half of watching, then it says where to look.
+  const MaxTries = 20;
   const code = useSearchParams().get("order_ref") ?? "";
   const [state, setState] = useState<ResidPaymentStatus | null>(null);
   const [tries, setTries] = useState(0);
@@ -31,7 +33,10 @@ function Return() {
         const s = await api.resid.statusByCode(code);
         if (!alive) return;
         setState(s);
-        if (s.txStatus === "Pending") setTimeout(() => alive && setTries((t) => t + 1), 3000);
+        // Each ask reaches the gateway, which rate-limits, so this stops rather than polling for as long as
+        // a tab happens to be left open. The server's own sweep keeps watching either way, so nothing is
+        // lost by giving up here — only this page stops refreshing itself.
+        if (s.txStatus === "Pending" && tries < MaxTries) setTimeout(() => alive && setTries((t) => t + 1), 5000);
       } catch {
         if (alive) setFailed(true);
       }
@@ -44,9 +49,7 @@ function Return() {
 
   const approved = state?.txStatus === "Approved";
   const rejected = state?.txStatus === "Rejected";
-  // Twelve tries is about thirty-five seconds. A bank message can take longer than that, and the sweep on
-  // the server keeps watching either way — so this stops nagging and tells them where to look instead.
-  const stillWaiting = !approved && !rejected && tries >= 12;
+  const stillWaiting = !approved && !rejected && tries >= MaxTries;
 
   return (
     <div className="mx-auto max-w-[640px] px-5 py-20 text-center">
