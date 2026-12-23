@@ -371,14 +371,29 @@ public class ResidSettingsController : ControllerBase
         _gateway = gateway;
     }
 
-    private static string ApiUrl => (Environment.GetEnvironmentVariable("PHONIX_API_URL") ?? "").TrimEnd('/');
+    // Where this API answers from, for the one place it has to tell someone its own address. PHONIX_API_URL
+    // wins when it is set, for an install whose public address is not the one requests arrive on. Otherwise
+    // it is read off the request that is asking — the staff member is reading this page through the very
+    // address the gateway will have to reach, so that address is the answer, and nothing needs configuring.
+    private string ApiUrl
+    {
+        get
+        {
+            var configured = (Environment.GetEnvironmentVariable("PHONIX_API_URL") ?? "").TrimEnd('/');
+            if (configured.Length > 0) return configured;
+            var host = Request?.Host.Value;
+            // No host to go on (it cannot happen over HTTP, but this must not throw either way): fall back to
+            // the placeholder, which at least reads as "fill this in" rather than as a working address.
+            return string.IsNullOrWhiteSpace(host) ? "" : $"{Request!.Scheme}://{host}/api";
+        }
+    }
 
-    private static ResidSettingsDto ToDto(ResidSettings s) => new(
+    private ResidSettingsDto ToDto(ResidSettings s) => new(
         s.Enabled, s.BaseUrl, s.ApiId, s.PaymentMethodId, s.ForOrders, s.ForWallet, s.TtlSeconds, s.MaxAutoAmount,
         HasApiSecret: !string.IsNullOrEmpty(s.ApiSecret),
         HasWebhookSecret: !string.IsNullOrEmpty(s.WebhookSecret),
         // The address to register in the gateway's own panel. Spelled out here so nobody has to guess it.
-        WebhookUrl: (ApiUrl.Length > 0 ? ApiUrl : "https://<آدرس-سایت>/api") + "/resid/webhook");
+        WebhookUrl: (ApiUrl is { Length: > 0 } api ? api : "https://<آدرس-سایت>/api") + "/resid/webhook");
 
     [HttpGet]
     public ResidSettingsDto Get() => ToDto(_store.GetResidSettings());
