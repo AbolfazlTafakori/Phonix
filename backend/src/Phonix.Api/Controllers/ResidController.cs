@@ -304,7 +304,20 @@ public class ResidController : ControllerBase
         var decision = _store.DecideTransaction(tx.Id, TxStatus.Approved, via, null, "درگاه رسید");
         if (!decision.Applied)
         {
-            _logger.LogInformation("Resid confirmation for {Code} arrived after it was already decided", tx.Code);
+            // Already settled one way or the other. Approved again is nothing: the gateway repeats itself and
+            // this is where that stops. Rejected is the other story — the money did land, after we had given
+            // up on it and let the order go. Nobody is watching for that, so it has to be said plainly and
+            // loudly enough to act on: someone must return it or revive the order by hand.
+            var now = _store.GetTransaction(tx.Id);
+            if (now is { Status: TxStatus.Rejected })
+                _logger.LogError("MONEY ARRIVED AFTER WE LET GO: Resid confirms {Code} ({Amount:N0} toman, {Type}, " +
+                    "link {Link}) was paid, but it had already been closed as unpaid and {Target} released. " +
+                    "The customer HAS paid. Settle it by hand — refund it or put the order back.",
+                    tx.Code, Math.Abs(tx.Amount), tx.Type,
+                    tx.GatewayLinkId ?? "-",
+                    string.IsNullOrWhiteSpace(tx.OrderCode) ? "the deposit was" : $"order {tx.OrderCode} was");
+            else
+                _logger.LogInformation("Resid confirmation for {Code} arrived after it was already decided", tx.Code);
             return;
         }
 

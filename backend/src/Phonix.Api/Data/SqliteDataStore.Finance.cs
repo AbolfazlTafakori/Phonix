@@ -285,5 +285,13 @@ SELECT last_insert_rowid();",
         if (becomingRejected && e.UserId > 0 && e.Type == TxTypes.OrderPayment)
             AddNotificationTx(conn, tx, e.UserId, "پرداخت رد شد",
                 note is { Length: > 0 } ? $"پرداخت سفارش شما رد شد: {note}" : "پرداخت سفارش شما رد شد.", "/account/orders");
+
+        // A deposit that falls through deserves the same word as an order payment. It used to be rejected
+        // only by a person, who would say why; the gateway now closes an unpaid one on its own, and a row
+        // that quietly stops waiting with nothing said is how a customer decides the shop ate their money.
+        if (becomingRejected && e.UserId > 0 && e.Type == TxTypes.WalletTopUp)
+            AddNotificationTx(conn, tx, e.UserId, "واریز انجام نشد",
+                note is { Length: > 0 } ? $"درخواست شارژ کیف پول شما لغو شد: {note}" : "درخواست شارژ کیف پول شما لغو شد.",
+                "/account/wallet");
     }
 }
