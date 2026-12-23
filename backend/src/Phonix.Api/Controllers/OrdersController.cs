@@ -111,7 +111,12 @@ public class OrdersController : ControllerBase
     // path: only the first one through actually posts.
     private void AnnounceToOrderBot(Order order)
     {
-        if (order.Status != OrderStatus.Preparing) return;
+        // Preparing is the ordinary case: accounts still to hand over. Completed belongs here too, and it is
+        // easy to miss why — when the pool serves every account the moment the money lands, the order is
+        // finished before this line is reached, and a guard on Preparing alone would say nothing at all about
+        // the sale that needed the least work. Those post as a plain «تحویل خودکار» notice with the order's
+        // details and nothing to decide. Cancelled stays out: there is no sale to announce.
+        if (order.Status is not (OrderStatus.Preparing or OrderStatus.Completed)) return;
         if (!_store.TryClaimOrderBotNotification(order.Id)) return;
         // Pass the stored order as-is: the bot decrypts the sensitive inputs itself when it builds the message.
         _ = _orderBot.NotifyOrderAsync(order);

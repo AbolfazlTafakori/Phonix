@@ -53,6 +53,10 @@ public sealed class ResidReconcileWorker : BackgroundService
         var store = scope.ServiceProvider.GetRequiredService<IDataStore>();
         var gateway = scope.ServiceProvider.GetRequiredService<IResidGateway>();
         var mailer = scope.ServiceProvider.GetRequiredService<IUserMailer>();
+        var stock = scope.ServiceProvider.GetRequiredService<IStockFulfillmentService>();
+        var v2ray = scope.ServiceProvider.GetRequiredService<IV2RayFulfillmentService>();
+        var wireguard = scope.ServiceProvider.GetService<IWireGuardFulfillmentService>();
+        var orderBot = scope.ServiceProvider.GetRequiredService<ITelegramOrderService>();
 
         var settings = store.GetResidSettings();
         if (!settings.Enabled) return;
@@ -114,6 +118,9 @@ public sealed class ResidReconcileWorker : BackgroundService
             _logger.LogInformation("Resid reconcile confirmed {Code}: the webhook never reached us", tx.Code);
             var fresh = store.GetTransaction(tx.Id) ?? tx;
             _ = mailer.TransactionDecidedAsync(fresh);
+
+            // A payment found this way is as paid as one the webhook brought, so it is fulfilled the same.
+            PaidOrderFulfillment.Run(fresh, stock, v2ray, wireguard, orderBot);
         }
     }
 }

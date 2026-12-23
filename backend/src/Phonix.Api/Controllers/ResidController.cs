@@ -35,13 +35,23 @@ public class ResidController : ControllerBase
     private readonly IDataStore _store;
     private readonly IResidGateway _gateway;
     private readonly IUserMailer _mailer;
+    private readonly IStockFulfillmentService _stock;
+    private readonly IV2RayFulfillmentService _v2ray;
+    private readonly IWireGuardFulfillmentService? _wireguard;
+    private readonly ITelegramOrderService _orderBot;
     private readonly ILogger<ResidController> _logger;
 
-    public ResidController(IDataStore store, IResidGateway gateway, IUserMailer mailer, ILogger<ResidController> logger)
+    public ResidController(IDataStore store, IResidGateway gateway, IUserMailer mailer,
+        IStockFulfillmentService stock, IV2RayFulfillmentService v2ray, ITelegramOrderService orderBot,
+        ILogger<ResidController> logger, IWireGuardFulfillmentService? wireguard = null)
     {
         _store = store;
         _gateway = gateway;
         _mailer = mailer;
+        _stock = stock;
+        _v2ray = v2ray;
+        _wireguard = wireguard;
+        _orderBot = orderBot;
         _logger = logger;
     }
 
@@ -323,10 +333,16 @@ public class ResidController : ControllerBase
 
         _logger.LogInformation("Resid confirmed {Type} {Code} ({Amount:N0} toman)", tx.Type, tx.Code, Math.Abs(tx.Amount));
 
+        var settled = _store.GetTransaction(tx.Id) ?? tx;
+
         // The in-site notification is written by the decision itself; the mail is not, and a payment that
         // settles while the buyer is in their banking app is exactly the moment they want telling.
         if (tx.Type == TxTypes.WalletTopUp || tx.Type == TxTypes.OrderPayment)
-            _ = _mailer.TransactionDecidedAsync(_store.GetTransaction(tx.Id) ?? tx);
+            _ = _mailer.TransactionDecidedAsync(settled);
+
+        // And the order itself moves: a product the pool can serve is handed over now, while the buyer is
+        // still looking at the page that took their money. Nothing here waits for a person.
+        PaidOrderFulfillment.Run(settled, _stock, _v2ray, _wireguard, _orderBot);
     }
 }
 

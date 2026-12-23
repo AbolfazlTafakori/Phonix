@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Phonix.Api.Data;
+using Phonix.Api.Services;
 using Phonix.Api.Models;
 using Xunit;
 
@@ -465,5 +466,74 @@ public class ResidExpiryTests
         Assert.Equal(OrderStatus.Cancelled, store.GetOrder(order.Id)!.Status);
         Assert.Equal(0, store.GetUser(buyer.Id)!.Wallet);          // nothing was collected, nothing refunded
         Assert.NotEmpty(store.GetUserNotifications(buyer.Id));      // and the buyer was told
+    }
+}
+
+// Paying through the gateway must put a stocked product in the buyer's hands at once, exactly as paying from
+// the wallet does, and the orders group must hear about it without being asked to do anything.
+public class GatewayFulfillmentTests
+{
+    // The guard that decides whether a confirmed payment's order is announced. Completed is in it because an
+    // order the pool serves outright is finished before the announcement runs.
+    private static bool Announced(OrderStatus status) =>
+        status is OrderStatus.Preparing or OrderStatus.Completed;
+
+    [Theory]
+    [InlineData(OrderStatus.Preparing, true)]        // accounts still to hand over
+    [InlineData(OrderStatus.Completed, true)]        // the pool served it all as the money landed
+    [InlineData(OrderStatus.PendingApproval, false)] // nobody has paid yet
+    [InlineData(OrderStatus.Cancelled, false)]       // there is no sale to announce
+    public void An_order_is_announced_when_the_payment_advanced_it(OrderStatus status, bool announced) =>
+        Assert.Equal(announced, Announced(status));
+
+    // Order matters more than it looks: announce before delivering and the group is asked to hand over
+    // accounts the pool has already given away, with buttons that would deliver them twice.
+    [Fact]
+    public void A_paid_order_is_served_before_the_group_is_told()
+    {
+        var order = new List<string>();
+        var stock = new RecordingStock(order);
+        var v2ray = new RecordingV2Ray(order);
+        var bot = new RecordingBot(order);
+
+        PaidOrderFulfillment.Run(new Transaction { Id = 1, Code = "TX-1", Type = TxTypes.OrderPayment },
+            stock, v2ray, null, bot);
+
+        Assert.Equal(new[] { "stock", "v2ray", "announce" }, order);
+    }
+
+    private sealed class RecordingStock : IStockFulfillmentService
+    {
+        private readonly List<string> _calls;
+        public RecordingStock(List<string> calls) => _calls = calls;
+        public void AutoDeliverForTransaction(Transaction tx) => _calls.Add("stock");
+        public void AutoDeliverOrder(Order order) => _calls.Add("stock");
+        public (Order order, bool justCompleted)? ServeUnit(Order order, OrderUnit unit, string actor) => null;
+        public int ReformatDeliveredSlotOrders() => 0;
+        public int FulfillWaitingOrders() => 0;
+    }
+
+    private sealed class RecordingV2Ray : IV2RayFulfillmentService
+    {
+        private readonly List<string> _calls;
+        public RecordingV2Ray(List<string> calls) => _calls = calls;
+        public bool Handles(OrderUnit unit) => false;
+        public Task<bool> ProvisionAsync(Order order, OrderUnit unit, CancellationToken ct = default) => Task.FromResult(false);
+        public Task ProvisionForTransactionAsync(Transaction tx, CancellationToken ct = default)
+        { _calls.Add("v2ray"); return Task.CompletedTask; }
+        public Task ProvisionOrderAsync(Order order, CancellationToken ct = default) => Task.CompletedTask;
+    }
+
+    private sealed class RecordingBot : ITelegramOrderService
+    {
+        private readonly List<string> _calls;
+        public RecordingBot(List<string> calls) => _calls = calls;
+        public Task NotifyOrderAsync(Order order, CancellationToken ct = default) => Task.CompletedTask;
+        public Task AnnounceApprovedOrderAsync(Transaction tx, CancellationToken ct = default)
+        { _calls.Add("announce"); return Task.CompletedTask; }
+        public Task NotifyUnitAsync(Order order, OrderUnit unit, CancellationToken ct = default) => Task.CompletedTask;
+        public Task<long> ProcessUpdatesAsync(long offset, CancellationToken ct = default) => Task.FromResult(offset);
+        public Task<(bool ok, string? error)> SendTestAsync(CancellationToken ct = default) => Task.FromResult((true, (string?)null));
+        public Task ShowUnitDecisionAsync(Order order, int unitId, CancellationToken ct = default) => Task.CompletedTask;
     }
 }

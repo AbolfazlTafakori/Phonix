@@ -160,8 +160,10 @@ public sealed class TelegramOrderService : ITelegramOrderService
             if (tx.Type != TxTypes.OrderPayment || tx.Status != TxStatus.Approved) return;
             if (string.IsNullOrWhiteSpace(tx.OrderCode)) return;
             var order = _store.GetUserOrders(tx.UserId).FirstOrDefault(o => o.Code == tx.OrderCode);
-            // Only an order the approval actually advanced into fulfillment is worth announcing.
-            if (order is null || order.Status != OrderStatus.Preparing) return;
+            // Only an order the approval actually advanced into fulfillment is worth announcing — which
+            // includes one already finished by it: when the pool serves every account as the payment lands,
+            // the order is Completed before this runs, and that sale deserves its notice as much as any.
+            if (order is null || order.Status is not (OrderStatus.Preparing or OrderStatus.Completed)) return;
             if (!_store.TryClaimOrderBotNotification(order.Id)) return;
             await NotifyOrderAsync(order, ct);
         }
