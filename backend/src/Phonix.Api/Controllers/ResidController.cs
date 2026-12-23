@@ -46,10 +46,37 @@ public class ResidController : ControllerBase
 
     // ── The buyer's side ────────────────────────────────────────────────────────────────────────────
 
+    // Which payment method on the checkout page is the gateway, and what it may be used for. Public
+    // because the checkout page has to know before anyone signs in; it carries no credential, only the
+    // method id the shop already publishes.
+    [AllowAnonymous]
+    [HttpGet("method")]
+    public object Method()
+    {
+        var s = _store.GetResidSettings();
+        return s.Enabled
+            ? new { methodId = s.PaymentMethodId, forOrders = s.ForOrders, forWallet = s.ForWallet, maxAutoAmount = s.MaxAutoAmount }
+            : new { methodId = 0, forOrders = false, forWallet = false, maxAutoAmount = 0L };
+    }
+
+
     // Opens (or re-opens) the payment page for one of the caller's own waiting payments. Called right after
     // checkout files the order, and again if they come back to a payment they left: an existing link that
     // is still live is handed back rather than reserving a second one, because two live links for one
     // payment is two different amounts the buyer could transfer, and only one of them would be matched.
+    // The same thing by order code, which is all the checkout page has just after filing an order: it
+    // finds that order's own waiting payment rather than making the page go looking for it.
+    [Authorize]
+    [HttpPost("start/order/{code}")]
+    public async Task<ActionResult<ResidStartDto>> StartForOrder(string code)
+    {
+        if (this.CurrentUserId() is not int userId) return Unauthorized();
+        var tx = _store.GetUserTransactions(userId).FirstOrDefault(t =>
+            string.Equals(t.OrderCode, code, StringComparison.OrdinalIgnoreCase)
+            && t.Type == TxTypes.OrderPayment && t.Status == TxStatus.Pending);
+        return tx is null ? NotFound() : await Start(tx.Id);
+    }
+
     [Authorize]
     [HttpPost("start/{transactionId:int}")]
     public async Task<ActionResult<ResidStartDto>> Start(int transactionId)
@@ -88,6 +115,17 @@ public class ResidController : ControllerBase
 
     // What the buyer's page polls while they are away paying — and the safety net if a webhook is lost: it
     // asks the gateway itself, so a payment confirmed there is confirmed here even when nothing reached us.
+    // The same, by the reference the gateway sends the buyer back with. Their own payment only.
+    [Authorize]
+    [HttpGet("status/code/{code}")]
+    public async Task<ActionResult<ResidPaymentStatusDto>> StatusByCode(string code)
+    {
+        if (this.CurrentUserId() is not int userId) return Unauthorized();
+        var tx = _store.GetUserTransactions(userId)
+            .FirstOrDefault(t => string.Equals(t.Code, code, StringComparison.OrdinalIgnoreCase));
+        return tx is null ? NotFound() : await Status(tx.Id);
+    }
+
     [Authorize]
     [HttpGet("status/{transactionId:int}")]
     public async Task<ActionResult<ResidPaymentStatusDto>> Status(int transactionId)

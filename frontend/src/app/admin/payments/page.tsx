@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import type { PaymentMethod, PaymentMethodInput, PaymentSettings, PaymentType } from "@/lib/types";
+import type { PaymentMethod, PaymentMethodInput, PaymentSettings, PaymentType, ResidSettings } from "@/lib/types";
 import { formatToman } from "@/lib/format";
 import { Card, PageHeader, Spinner, Toggle, Field, inputCls } from "@/components/admin/ui";
 import AdminIcon from "@/components/admin/AdminIcon";
@@ -171,6 +171,7 @@ export default function AdminPaymentsPage() {
           </div>
 
           {settings && <PaymentSettingsCard settings={settings} setSettings={setSettings} />}
+          <ResidCard methods={methods} />
         </div>
       )}
     </div>
@@ -244,6 +245,163 @@ function PaymentSettingsCard({ settings, setSettings }: { settings: PaymentSetti
           {saving ? <Spinner /> : "ذخیره تنظیمات"}
         </button>
         {saved && <span className="text-sm font-medium text-emerald-400">✓ ذخیره شد</span>}
+      </div>
+    </Card>
+  );
+}
+
+// The automatic card-to-card gateway. Owner-only on the server, so for anyone else this simply does not
+// appear rather than showing a card that refuses to load.
+function ResidCard({ methods }: { methods: PaymentMethod[] }) {
+  const [draft, setDraft] = useState<ResidSettings | null>(null);
+  const [apiSecret, setApiSecret] = useState("");
+  const [webhookSecret, setWebhookSecret] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [denied, setDenied] = useState(false);
+  const [check, setCheck] = useState<{ ok: boolean; error: string | null } | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    api.resid.settings().then(setDraft).catch(() => setDenied(true));
+  }, []);
+
+  if (denied) return null;
+  if (!draft) return <Card className="p-6"><Spinner /></Card>;
+
+  const set = <K extends keyof ResidSettings>(key: K, value: ResidSettings[K]) =>
+    setDraft((p) => (p ? { ...p, [key]: value } : p));
+
+  async function save() {
+    if (!draft) return;
+    setSaving(true);
+    setSaved(false);
+    try {
+      const u = await api.resid.saveSettings({
+        enabled: draft.enabled,
+        baseUrl: draft.baseUrl,
+        apiId: draft.apiId,
+        paymentMethodId: draft.paymentMethodId,
+        forOrders: draft.forOrders,
+        forWallet: draft.forWallet,
+        ttlSeconds: draft.ttlSeconds,
+        maxAutoAmount: draft.maxAutoAmount,
+        apiSecret: apiSecret || undefined,
+        webhookSecret: webhookSecret || undefined,
+      });
+      setDraft(u);
+      setApiSecret("");
+      setWebhookSecret("");
+      setSaved(true);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "ذخیره نشد");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function runCheck() {
+    setChecking(true);
+    setCheck(null);
+    try {
+      setCheck(await api.resid.check());
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  return (
+    <Card className="p-6">
+      <h3 className="mb-1 text-lg font-bold text-white">درگاه پرداخت خودکار (رسید)</h3>
+      <p className="mb-5 text-sm text-white/45">
+        مبلغ یکتا برای هر پرداخت رزرو می‌شود و با رسیدن پیامک بانک، پرداخت خودکار تأیید می‌شود. روش کارت‌به‌کارت دستی دست‌نخورده باقی می‌ماند.
+      </p>
+
+      <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/[0.03] px-4 py-3">
+        <span className="text-sm text-white/80">فعال‌سازی درگاه</span>
+        <Toggle checked={draft.enabled} onChange={(v) => set("enabled", v)} />
+      </label>
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label="آدرس درگاه">
+          <input value={draft.baseUrl} onChange={(e) => set("baseUrl", e.target.value)} dir="ltr" className={`${inputCls} text-left`} placeholder="https://pay.example.ir" />
+        </Field>
+        <Field label="شناسه API (X-Api-Id)">
+          <input value={draft.apiId} onChange={(e) => set("apiId", e.target.value)} dir="ltr" className={`${inputCls} text-left`} placeholder="api_..." />
+        </Field>
+        <Field label="کلید API (X-Api-Secret)">
+          <input
+            type="password"
+            value={apiSecret}
+            onChange={(e) => setApiSecret(e.target.value)}
+            dir="ltr"
+            className={`${inputCls} text-left`}
+            placeholder={draft.hasApiSecret ? "ذخیره‌شده — خالی بگذارید تا تغییر نکند" : "sk_..."}
+          />
+        </Field>
+        <Field label="کلید وب‌هوک (Webhook Secret)">
+          <input
+            type="password"
+            value={webhookSecret}
+            onChange={(e) => setWebhookSecret(e.target.value)}
+            dir="ltr"
+            className={`${inputCls} text-left`}
+            placeholder={draft.hasWebhookSecret ? "ذخیره‌شده — خالی بگذارید تا تغییر نکند" : "whsec_..."}
+          />
+        </Field>
+      </div>
+
+      <Field label="نشانی وب‌هوک — این را در پنل رسید ثبت کنید">
+        <input value={draft.webhookUrl} readOnly dir="ltr" className={`${inputCls} text-left text-white/60`} />
+      </Field>
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <Field label="روش پرداخت متصل به این درگاه">
+          <select value={draft.paymentMethodId} onChange={(e) => set("paymentMethodId", Number(e.target.value))} className={`${inputCls} h-10`}>
+            <option value={0} className="bg-[#15151f]">انتخاب نشده</option>
+            {methods.map((m) => (
+              <option key={m.id} value={m.id} className="bg-[#15151f]">{m.title}</option>
+            ))}
+          </select>
+        </Field>
+        <Field label="مهلت پرداخت (ثانیه — بین ۶۰ تا ۳۶۰۰)">
+          <input type="number" dir="ltr" min={60} max={3600} value={draft.ttlSeconds} onChange={(e) => set("ttlSeconds", Number(e.target.value))} className={`${inputCls} text-left`} />
+        </Field>
+      </div>
+
+      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/[0.03] px-4 py-3">
+          <span className="text-sm text-white/80">پرداخت سفارش</span>
+          <Toggle checked={draft.forOrders} onChange={(v) => set("forOrders", v)} />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/[0.03] px-4 py-3">
+          <span className="text-sm text-white/80">شارژ کیف پول</span>
+          <Toggle checked={draft.forWallet} onChange={(v) => set("forWallet", v)} />
+        </label>
+      </div>
+
+      <div className="mt-4">
+        <Field label="سقف پرداخت خودکار (۰ = بدون سقف)">
+          <input type="number" dir="ltr" min={0} value={draft.maxAutoAmount} onChange={(e) => set("maxAutoAmount", Math.max(0, Number(e.target.value)))} className={`${inputCls} text-left`} />
+        </Field>
+        {draft.maxAutoAmount > 0 && (
+          <p className="mt-2 text-xs text-white/45">پرداخت‌های بالاتر از {formatToman(draft.maxAutoAmount)} از این درگاه عبور نمی‌کنند و مسیر دستی می‌مانند.</p>
+        )}
+      </div>
+
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <button onClick={save} disabled={saving} className="flex h-11 items-center gap-2 rounded-xl bg-gradient-to-l from-[#1733d6] to-[#3a64f2] px-8 text-sm font-bold text-white transition hover:brightness-110">
+          {saving ? <Spinner /> : "ذخیره تنظیمات درگاه"}
+        </button>
+        <button onClick={runCheck} disabled={checking} className="flex h-11 items-center gap-2 rounded-xl border border-white/10 px-6 text-sm font-bold text-white/75 transition hover:border-white/25">
+          {checking ? <Spinner /> : "تست اتصال"}
+        </button>
+        {saved && <span className="text-sm font-medium text-emerald-400">✓ ذخیره شد</span>}
+        {check && (
+          <span className={`text-sm font-medium ${check.ok ? "text-emerald-400" : "text-rose-400"}`}>
+            {check.ok ? "✓ اتصال برقرار است" : check.error}
+          </span>
+        )}
       </div>
     </Card>
   );

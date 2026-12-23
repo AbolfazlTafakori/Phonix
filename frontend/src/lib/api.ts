@@ -36,6 +36,11 @@ import type {
   PaymentMethodInput,
   PaymentSettings,
   PaymentSettingsInput,
+  ResidMethod,
+  ResidSettings,
+  ResidSettingsInput,
+  ResidStart,
+  ResidPaymentStatus,
   EmailSettings,
   EmailSettingsInput,
   MailFolder,
@@ -643,7 +648,7 @@ export const api = {
     invoice: (id: number) => request<Invoice>(`/orders/${id}/invoice`),
     // `renewToken` turns a line into a renewal of the V2Ray config that token belongs to: the same account
     // gets a fresh term instead of a second one being created.
-    place: (body: { items: { productId: number; quantity: number; planId?: number | null; units?: { inputs?: { label: string; value: string }[]; note?: string | null }[]; inputs?: { label: string; value: string }[]; note?: string | null; renewToken?: string | null }[]; paymentMethod: string; fromWallet?: boolean; discountCode?: string | null; paymentMethodId?: number | null; cardId?: number | null; receiptUrl?: string | null; trackingNumber?: string | null; paymentDate?: string | null; description?: string | null; priceLockToken?: string | null }) =>
+    place: (body: { items: { productId: number; quantity: number; planId?: number | null; units?: { inputs?: { label: string; value: string }[]; note?: string | null }[]; inputs?: { label: string; value: string }[]; note?: string | null; renewToken?: string | null }[]; paymentMethod: string; fromWallet?: boolean; discountCode?: string | null; paymentMethodId?: number | null; cardId?: number | null; receiptUrl?: string | null; trackingNumber?: string | null; paymentDate?: string | null; description?: string | null; priceLockToken?: string | null; gateway?: boolean }) =>
       request<Order>("/orders", { method: "POST", body: json(body) }),
     // Asks the server to quote the basket and sign the quote. What comes back is what the page must show
     // from then on, and what the order will be filed at.
@@ -716,6 +721,17 @@ export const api = {
     create: (body: PaymentMethodInput) => request<PaymentMethod>("/payment-methods", { method: "POST", body: json(body) }),
     update: (id: number, body: PaymentMethodInput) => request<PaymentMethod>(`/payment-methods/${id}`, { method: "PUT", body: json(body) }),
     remove: (id: number) => request<void>(`/payment-methods/${id}`, { method: "DELETE" }),
+  },
+  // The automatic card-to-card gateway: owner-only settings, and the buyer's own two calls.
+  resid: {
+    settings: () => request<ResidSettings>("/resid-settings"),
+    saveSettings: (body: ResidSettingsInput) => request<ResidSettings>("/resid-settings", { method: "PUT", body: json(body) }),
+    check: () => request<{ ok: boolean; error: string | null }>("/resid-settings/check", { method: "POST" }),
+    method: () => request<ResidMethod>("/resid/method"),
+    start: (transactionId: number) => request<ResidStart>(`/resid/start/${transactionId}`, { method: "POST" }),
+    startForOrder: (code: string) => request<ResidStart>(`/resid/start/order/${encodeURIComponent(code)}`, { method: "POST" }),
+    status: (transactionId: number) => request<ResidPaymentStatus>(`/resid/status/${transactionId}`),
+    statusByCode: (code: string) => request<ResidPaymentStatus>(`/resid/status/code/${encodeURIComponent(code)}`),
   },
   paymentSettings: {
     get: () => request<PaymentSettings>("/payment-settings"),
@@ -998,7 +1014,7 @@ export const api = {
   },
   transactions: {
     list: (params?: { status?: TxStatus }) => request<Transaction[]>(`/transactions${params?.status ? `?status=${params.status}` : ""}`),
-    create: (body: { amount: number; cardId: number; method?: string; receiptUrl?: string | null; trackingNumber: string; paymentDate: string; description?: string | null }) =>
+    create: (body: { amount: number; cardId: number; method?: string; receiptUrl?: string | null; trackingNumber: string; paymentDate: string; description?: string | null; gateway?: boolean }) =>
       request<Transaction>("/transactions", { method: "POST", body: json(body) }),
     withdraw: (body: { amount: number; destination: string }) =>
       request<Transaction>("/transactions/withdraw", { method: "POST", body: json(body) }),

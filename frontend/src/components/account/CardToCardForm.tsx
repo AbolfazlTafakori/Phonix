@@ -41,6 +41,7 @@ export function CardToCardForm({
   onChange,
   onError,
   noCardsHref = "/account/cards",
+  gateway = false,
 }: {
   destMethod?: PaymentMethod;
   cards: BankCard[];
@@ -49,6 +50,10 @@ export function CardToCardForm({
   onChange: (patch: Partial<CardToCardValue>) => void;
   onError?: (msg: string) => void;
   noCardsHref?: string;
+  // Through the automatic gateway the buyer has not transferred anything yet: they choose the card they
+  // will pay from, and the gateway's own page shows them where to send it and exactly how much. So there
+  // is no destination to print here and no receipt, tracking number or date to ask for.
+  gateway?: boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -68,7 +73,7 @@ export function CardToCardForm({
 
   return (
     <div className="space-y-4">
-      {destMethod && (
+      {destMethod && !gateway && (
         <div className="rounded-xl border p-4 text-sm" style={{ background: "var(--ac-welcome-bg)", borderColor: "var(--ac-panel-border)" }}>
           <p className="mb-3 text-xs font-bold" style={{ color: "var(--ac-muted)" }}>واریز به حساب زیر و سپس ثبت اطلاعات فیش:</p>
           <dl className="grid gap-2">
@@ -103,6 +108,8 @@ export function CardToCardForm({
         )}
       </div>
 
+      {gateway ? null : (
+      <>
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="mb-2 block text-sm font-bold" style={{ color: "var(--ac-text)" }}>شماره پیگیری *</label>
@@ -146,6 +153,8 @@ export function CardToCardForm({
           className="w-full rounded-xl border border-[color:var(--ac-input-border)] bg-[color:var(--ac-input-bg)] px-4 py-3 text-sm text-[color:var(--ac-title)] outline-none transition focus:border-[color:var(--ac-input-focus)] placeholder:text-[color:var(--ac-muted)]"
         />
       </div>
+      </>
+      )}
     </div>
   );
 }

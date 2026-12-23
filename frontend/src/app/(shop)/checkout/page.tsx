@@ -15,6 +15,9 @@ export default function CheckoutPage() {
   const { items, total, ready: cartReady } = useCart();
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [methodId, setMethodId] = useState<number | null>(null);
+  // Which payment method, if any, is the automatic gateway. Fetched publicly; a failure simply leaves
+  // every method on the ordinary manual path, which is the safe way for this to go wrong.
+  const [residMethodId, setResidMethodId] = useState(0);
   const [cards, setCards] = useState<BankCard[]>([]);
   const [pay, setPay] = useState<CardToCardValue>(emptyCardToCard);
   const [wallet, setWallet] = useState<number | null>(null);
@@ -75,6 +78,9 @@ export default function CheckoutPage() {
   const walletUse = useWallet ? Math.min(walletBalance, payable) : 0;
   const remainder = payable - walletUse;
   const needsMethod = remainder > 0;
+  // The buyer picked the gateway: they choose their card here and pay on the gateway's own page, so this
+  // checkout asks for no receipt and files the order waiting on the gateway's confirmation.
+  const viaGateway = needsMethod && residMethodId > 0 && methodId === residMethodId;
   const selectedMethod = methods.find((m) => m.id === methodId);
   // a method's own fee wins; otherwise the global gateway fee applies — exactly as the backend does.
   const feePercent = needsMethod
@@ -116,12 +122,14 @@ export default function CheckoutPage() {
   useEffect(() => {
     (async () => {
       try {
-        const [m, me, pricing] = await Promise.all([
+        const [m, me, pricing, gate] = await Promise.all([
           api.paymentMethods.list(),
           api.account.me().catch(() => null),
           api.pricing.getSettings().catch(() => null),
+          api.resid.method().catch(() => null),
         ]);
         setMethods(m.filter((x) => x.isActive));
+        if (gate?.forOrders) setResidMethodId(gate.methodId);
         if (pricing) {
           setVatPercent(pricing.vatPercent);
           setGatewayFeePercent(pricing.gatewayFeePercent);
@@ -354,15 +362,31 @@ export default function CheckoutPage() {
         discountCode: activeDiscount ? codeInput.trim() : null,
         paymentMethodId: needsMethod ? methodId : null,
         cardId: needsMethod ? pay.cardId : null,
-        receiptUrl: needsMethod ? pay.receiptUrl : null,
-        trackingNumber: needsMethod ? pay.tracking.trim() : null,
-        paymentDate: needsMethod ? pay.payDate.trim() : null,
+        receiptUrl: needsMethod && !viaGateway ? pay.receiptUrl : null,
+        trackingNumber: needsMethod && !viaGateway ? pay.tracking.trim() : null,
+        paymentDate: needsMethod && !viaGateway ? pay.payDate.trim() : null,
+        gateway: viaGateway,
         priceLockToken,
         description: needsMethod ? pay.desc.trim() || null : null,
       });
+      // The order is filed; through the gateway the buyer now goes off to pay for it. The cart is cleared
+      // first either way — the order exists, and a failure to reserve the link is recoverable from their
+      // orders page, where the payment is waiting with a button to try again.
+      clearCart();
+      if (viaGateway) {
+        try {
+          const link = await api.resid.startForOrder(order.code);
+          window.location.href = link.url;
+          return;
+        } catch (e) {
+          setDoneCode(order.code);
+          setDonePaid(false);
+          setError(e instanceof Error ? e.message : "ورود به درگاه ممکن نشد. از بخش سفارش‌ها دوباره تلاش کنید.");
+          return;
+        }
+      }
       // wallet covered the whole order → already paid; otherwise the payment is now pending review.
       setDonePaid(order.status === "Preparing");
-      clearCart();
       setDoneCode(order.code);
     } catch (e) {
       setError(e instanceof Error ? e.message : "خطا در ثبت سفارش");
@@ -554,6 +578,7 @@ export default function CheckoutPage() {
                     value={pay}
                     onChange={patchPay}
                     onError={setError}
+                    gateway={viaGateway}
                   />
                 )}
               </div>
@@ -670,10 +695,10 @@ export default function CheckoutPage() {
           {error && <p className="mt-3 text-sm text-rose-500">{error}</p>}
           <button
             onClick={placeOrder}
-            disabled={placing || items.length === 0 || !emailVerified || overLevelItems.length > 0 || infoIncomplete || rulesIncomplete || (needsMethod && (methodId === null || !isCardToCardComplete(pay)))}
+            disabled={placing || items.length === 0 || !emailVerified || overLevelItems.length > 0 || infoIncomplete || rulesIncomplete || (needsMethod && (methodId === null || (viaGateway ? pay.cardId === null : !isCardToCardComplete(pay))))}
             className="mt-5 flex h-12 w-full items-center justify-center rounded-xl bg-gradient-to-l from-[#ff7a2e] to-[#f0392c] text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-60"
           >
-            {placing ? "در حال ثبت..." : "پرداخت و ثبت سفارش"}
+            {placing ? "در حال ثبت..." : viaGateway ? "ورود به درگاه پرداخت" : "پرداخت و ثبت سفارش"}
           </button>
         </div>
       </div>

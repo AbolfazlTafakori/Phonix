@@ -1272,6 +1272,54 @@ export type PaymentSettings = {
   hasTelegramBotToken: boolean;
 };
 
+// The automatic card-to-card gateway (Resid). The two secrets are write-only: the panel is told whether
+// they are set, never what they are, so an empty box on save means "keep the stored one".
+export type ResidSettings = {
+  enabled: boolean;
+  baseUrl: string;
+  apiId: string;
+  paymentMethodId: number;
+  forOrders: boolean;
+  forWallet: boolean;
+  ttlSeconds: number;
+  maxAutoAmount: number;
+  hasApiSecret: boolean;
+  hasWebhookSecret: boolean;
+  webhookUrl: string;
+};
+
+export type ResidSettingsInput = Omit<ResidSettings, "hasApiSecret" | "hasWebhookSecret" | "webhookUrl"> & {
+  apiSecret?: string;
+  webhookSecret?: string;
+};
+
+// What the checkout page needs to know before anyone signs in: which payment method is the gateway.
+export type ResidMethod = {
+  methodId: number;
+  forOrders: boolean;
+  forWallet: boolean;
+  maxAutoAmount: number;
+};
+
+// What the buyer's page gets when a payment link is opened for them.
+export type ResidStart = {
+  transactionId: number;
+  url: string;
+  totalRial: number;
+  totalToman: number;
+  expiresAtUtc: string | null;
+  maskedCard: string | null;
+};
+
+export type ResidPaymentStatus = {
+  transactionId: number;
+  txStatus: string;
+  gatewayStatus: string | null;
+  url: string | null;
+  totalRial: number;
+  expiresAtUtc: string | null;
+};
+
 export type PaymentSettingsInput = Omit<PaymentSettings, "hasTelegramBotToken"> & { telegramBotToken?: string };
 
 export type TelegramSettings = {

@@ -36,6 +36,10 @@ export default function WalletPage() {
   const [amount, setAmount] = useState("");
   const [pay, setPay] = useState<CardToCardValue>(emptyCardToCard);
   const [charging, setCharging] = useState(false);
+  // The automatic gateway, when the shop has it switched on for wallet deposits: the buyer picks the card
+  // they will pay from, goes to the gateway's page, and the deposit confirms itself from the bank's message.
+  const [gatewayOn, setGatewayOn] = useState(false);
+  const [viaGateway, setViaGateway] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [wAmount, setWAmount] = useState("");
@@ -93,25 +97,44 @@ export default function WalletPage() {
   const wAmountValue = parseNumber(wAmount);
   const destMethod = methods.find((m) => m.type === "Card") ?? methods[0];
 
+  useEffect(() => {
+    api.resid.method()
+      .then((g) => {
+        setGatewayOn(g.forWallet && g.methodId > 0);
+        // Chosen by default when it exists: it is the faster path, and the manual one is one click away.
+        setViaGateway(g.forWallet && g.methodId > 0);
+      })
+      .catch(() => setGatewayOn(false));
+  }, []);
+
   async function charge() {
     if (amountValue <= 0) return setNote({ ok: false, text: "مبلغ معتبر وارد کنید." });
     if (minCharge > 0 && amountValue < minCharge) return setNote({ ok: false, text: `حداقل مبلغ شارژ ${formatToman(minCharge)} است.` });
     if (pay.cardId === null) return setNote({ ok: false, text: "یک کارت بانکی ثبت‌شده انتخاب کنید." });
-    if (!pay.tracking.trim()) return setNote({ ok: false, text: "شماره پیگیری را وارد کنید." });
-    if (!pay.payDate.trim()) return setNote({ ok: false, text: "تاریخ پرداخت را وارد کنید." });
-    if (!pay.receiptUrl) return setNote({ ok: false, text: "تصویر فیش بانکی را بارگذاری کنید." });
+    if (!viaGateway) {
+      if (!pay.tracking.trim()) return setNote({ ok: false, text: "شماره پیگیری را وارد کنید." });
+      if (!pay.payDate.trim()) return setNote({ ok: false, text: "تاریخ پرداخت را وارد کنید." });
+      if (!pay.receiptUrl) return setNote({ ok: false, text: "تصویر فیش بانکی را بارگذاری کنید." });
+    }
     setCharging(true);
     setNote(null);
     try {
-      await api.transactions.create({
+      const tx = await api.transactions.create({
         amount: amountValue,
         cardId: pay.cardId,
         method: destMethod?.title,
-        receiptUrl: pay.receiptUrl,
-        trackingNumber: pay.tracking.trim(),
-        paymentDate: pay.payDate.trim(),
+        receiptUrl: viaGateway ? null : pay.receiptUrl,
+        trackingNumber: viaGateway ? "" : pay.tracking.trim(),
+        paymentDate: viaGateway ? "" : pay.payDate.trim(),
         description: pay.desc.trim() || null,
+        gateway: viaGateway,
       });
+      if (viaGateway) {
+        // The deposit is filed and waiting; now they go and pay for it.
+        const link = await api.resid.start(tx.id);
+        window.location.href = link.url;
+        return;
+      }
       setAmount("");
       setPay((cur) => ({ ...emptyCardToCard, cardId: cur.cardId }));
       await load();
@@ -216,20 +239,47 @@ export default function WalletPage() {
             ) : (
               <div className="space-y-4">
                 <div className="grid gap-2">
-                  <div className="flex items-center justify-between rounded-xl border px-4 py-3 opacity-60" style={{ background: "var(--ac-welcome-bg)", borderColor: "var(--ac-panel-border)" }}>
-                    <span className="flex items-center gap-2 text-sm font-bold" style={{ color: "var(--ac-muted)" }}>
-                      <span className="grid h-5 w-5 place-items-center rounded-full border" style={{ borderColor: "var(--ac-panel-border)" }} />
-                      واریز آنلاین
+                  <button
+                    type="button"
+                    onClick={() => gatewayOn && setViaGateway(true)}
+                    disabled={!gatewayOn}
+                    className={`flex w-full items-center justify-between rounded-xl border px-4 py-3 text-right transition ${gatewayOn ? "" : "opacity-60"}`}
+                    style={
+                      gatewayOn && viaGateway
+                        ? { background: "var(--ac-menu-active-bg)", borderColor: "var(--ac-menu-active-border)" }
+                        : { background: "var(--ac-welcome-bg)", borderColor: "var(--ac-panel-border)" }
+                    }
+                  >
+                    <span className="flex items-center gap-2 text-sm font-bold" style={{ color: gatewayOn && viaGateway ? "var(--ac-title)" : "var(--ac-muted)" }}>
+                      <span
+                        className={`grid h-5 w-5 place-items-center rounded-full ${gatewayOn && viaGateway ? "border-[5px]" : "border"}`}
+                        style={{ borderColor: gatewayOn && viaGateway ? "var(--ac-menu-active-border)" : "var(--ac-panel-border)" }}
+                      />
+                      واریز آنلاین (تأیید خودکار)
                     </span>
-                    <span className="rounded-md px-2 py-0.5 text-[11px] font-bold" style={{ background: "var(--ac-divider)", color: "var(--ac-muted)" }}>به‌زودی</span>
-                  </div>
-                  <div className="flex items-center justify-between rounded-xl border px-4 py-3" style={{ background: "var(--ac-menu-active-bg)", borderColor: "var(--ac-menu-active-border)" }}>
-                    <span className="flex items-center gap-2 text-sm font-bold" style={{ color: "var(--ac-title)" }}>
-                      <span className="grid h-5 w-5 place-items-center rounded-full border-[5px]" style={{ borderColor: "var(--ac-menu-active-border)" }} />
+                    <span className="rounded-md px-2 py-0.5 text-[11px] font-bold" style={{ background: "var(--ac-divider)", color: "var(--ac-muted)" }}>
+                      {gatewayOn ? "آنی" : "به‌زودی"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViaGateway(false)}
+                    className="flex w-full items-center justify-between rounded-xl border px-4 py-3 text-right transition"
+                    style={
+                      viaGateway
+                        ? { background: "var(--ac-welcome-bg)", borderColor: "var(--ac-panel-border)" }
+                        : { background: "var(--ac-menu-active-bg)", borderColor: "var(--ac-menu-active-border)" }
+                    }
+                  >
+                    <span className="flex items-center gap-2 text-sm font-bold" style={{ color: viaGateway ? "var(--ac-muted)" : "var(--ac-title)" }}>
+                      <span
+                        className={`grid h-5 w-5 place-items-center rounded-full ${viaGateway ? "border" : "border-[5px]"}`}
+                        style={{ borderColor: viaGateway ? "var(--ac-panel-border)" : "var(--ac-menu-active-border)" }}
+                      />
                       واریز آفلاین (کارت‌به‌کارت)
                     </span>
                     <span className="rounded-md px-2 py-0.5 text-[11px] font-bold" style={{ background: "var(--ac-divider)", color: "var(--ac-muted)" }}>حداکثر ۱۰ دقیقه</span>
-                  </div>
+                  </button>
                 </div>
 
                 <CardToCardForm
@@ -239,15 +289,16 @@ export default function WalletPage() {
                   value={pay}
                   onChange={patchPay}
                   onError={(m) => setNote({ ok: false, text: m })}
+                  gateway={viaGateway}
                 />
 
                 <button
                   onClick={charge}
-                  disabled={charging || amountValue <= 0 || !isCardToCardComplete(pay)}
+                  disabled={charging || amountValue <= 0 || (viaGateway ? pay.cardId === null : !isCardToCardComplete(pay))}
                   className="h-12 rounded-xl px-10 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-60"
                   style={{ background: "var(--ac-btn)" }}
                 >
-                  {charging ? "در حال ثبت..." : "ثبت درخواست واریز"}
+                  {charging ? "در حال ثبت..." : viaGateway ? "ورود به درگاه پرداخت" : "ثبت درخواست واریز"}
                 </button>
                 {note && <p className={`text-sm ${note.ok ? "text-emerald-600" : "text-rose-600"}`}>{note.text}</p>}
               </div>
