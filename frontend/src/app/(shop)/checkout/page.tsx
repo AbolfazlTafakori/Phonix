@@ -317,8 +317,10 @@ export default function CheckoutPage() {
         setError("یک روش پرداخت برای مبلغ باقیمانده انتخاب کنید.");
         return;
       }
-      if (!isCardToCardComplete(pay)) {
-        setError("اطلاعات پرداخت باقیمانده (کارت، شماره پیگیری، تاریخ و فیش) را کامل کنید.");
+      if (viaGateway ? pay.cardId === null : !isCardToCardComplete(pay)) {
+        setError(viaGateway
+          ? "کارتی که از آن پرداخت می‌کنید را انتخاب کنید."
+          : "اطلاعات پرداخت باقیمانده (کارت، شماره پیگیری، تاریخ و فیش) را کامل کنید.");
         return;
       }
     }
